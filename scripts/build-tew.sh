@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_DIR="$ROOT_DIR/build/Tew.app"
+CONTENTS_DIR="$APP_DIR/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+
+SDK_PATH="${SDKROOT:-$(xcrun --show-sdk-path)}"
+if [ ! -e "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib" ] && [ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk" ]; then
+  SDK_PATH="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+fi
+
+echo "Building Tew (universal: arm64 + x86_64) using SDK: $SDK_PATH..."
+
+TMPDIR=/tmp SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH=/tmp/clang-mc \
+swift build --disable-sandbox --package-path "$ROOT_DIR" -c release \
+  --triple arm64-apple-macosx14.0 \
+  --scratch-path "$ROOT_DIR/.build-arm64" \
+  --product Tew \
+  -Xswiftc -sdk -Xswiftc "$SDK_PATH" \
+  -Xswiftc -module-cache-path -Xswiftc /tmp/swift-mc
+
+TMPDIR=/tmp SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH=/tmp/clang-mc \
+swift build --disable-sandbox --package-path "$ROOT_DIR" -c release \
+  --triple x86_64-apple-macosx14.0 \
+  --scratch-path "$ROOT_DIR/.build-x86_64" \
+  --product Tew \
+  -Xswiftc -sdk -Xswiftc "$SDK_PATH" \
+  -Xswiftc -module-cache-path -Xswiftc /tmp/swift-mc
+
+ARM_BIN="$ROOT_DIR/.build-arm64/release/Tew"
+X86_BIN="$ROOT_DIR/.build-x86_64/release/Tew"
+
+rm -rf "$APP_DIR"
+mkdir -p "$MACOS_DIR"
+lipo -create "$ARM_BIN" "$X86_BIN" -output "$MACOS_DIR/Tew"
+
+cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>Tew</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.tew.app</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Tew</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+
+codesign --force --sign - "$APP_DIR"
+lipo -info "$MACOS_DIR/Tew"
+echo "Built universal signed app: $APP_DIR"

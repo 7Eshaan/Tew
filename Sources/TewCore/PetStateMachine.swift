@@ -1,0 +1,461 @@
+import Foundation
+
+public enum PetState: String, Sendable, CaseIterable {
+    case sleeping
+    case waking
+    case idle
+    case tappingSlow
+    case tappingFast
+    case frenzy
+    case winded
+    case petted
+    case newPersonalBest
+
+    public var displayName: String {
+        switch self {
+        case .sleeping: "Sleeping"
+        case .waking: "Waking Stretch"
+        case .idle: "Idle"
+        case .tappingSlow: "Slow Tapping"
+        case .tappingFast: "Fast Tapping"
+        case .frenzy: "Frenzy"
+        case .winded: "Winded Cool-Down"
+        case .petted: "Petted"
+        case .newPersonalBest: "New Personal Best"
+        }
+    }
+}
+
+public enum IdleSubAction: Sendable, Equatable {
+    case none
+    case blink
+    case glanceLeft
+    case glanceRight
+    case yawn
+}
+
+public struct PetRenderSnapshot: Sendable, Equatable {
+    public var state: PetState
+    public var liveWPM: Double
+    public var liveCPS: Double
+    public var intensity: Double          // 0.0 ... 1.0+ continuous
+    public var scaleX: Double
+    public var scaleY: Double
+    public var bodyOffsetY: Double
+    public var bodyLean: Double
+    public var tuftAngle: Double
+    public var leftPawPress: Double
+    public var rightPawPress: Double
+    public var eyeOpenness: Double        // 0 = closed, 1 = wide open
+    public var eyeGlanceX: Double         // -1 ... +1
+    public var yawnAmount: Double         // 0 ... 1
+    public var happySquint: Double        // 0 ... 1
+    public var windedAmount: Double       // 0 ... 1
+    public var sleepProgress: Double      // 0 ... 1 (0 = awake, 1 = asleep)
+    public var sleepZPhase: Double        // continuous phase for drifting Zs
+    public var pawBlurAmount: Double      // 0 ... 1 in frenzy
+    public var sweatAmount: Double        // 0 ... 1 in frenzy / winded
+    public var sparkPhase: Double         // 0 ... 1+ in frenzy / PB
+    public var celebrationAmount: Double  // 0 ... 1 in newPersonalBest
+}
+
+/// Drives pet states, continuous typing rate reaction, sleep/wake lifecycle, and secondary motion.
+public final class PetStateMachine: @unchecked Sendable {
+    public var sleepTimeoutSeconds: TimeInterval = 120.0
+    public var tuning: MotionTuning = .default
+    public var reduceMotion: Bool = false
+    public var lowPowerMode: Bool = false
+
+    /// When non-nil, overrides live keyboard rate for the Animation Preview Window slider.
+    public var manualSliderWPM: Double? = nil
+
+    public private(set) var state: PetState = .idle
+    public private(set) var rateTracker = TypingRateTracker()
+    public private(set) var motion = MotionIntegrator()
+
+    private var lastStepTime: TimeInterval
+    private var stateEnteredAt: TimeInterval
+    private var lastActivityTime: TimeInterval
+    private var reachedFrenzyRecently: Bool = false
+    private var frenzyPeakUntil: TimeInterval = 0
+
+    // Override temporary states (waking, winded, petted, newPersonalBest)
+    private var timedOverlayUntil: TimeInterval = 0
+    private var timedOverlayKind: PetState?
+
+    // Synthetic slider tap generator
+    private var syntheticTapAccumulator: Double = 0
+    private var syntheticPawLeft: Bool = true
+
+    // Smooth visual blend channels
+    private var sleepBlend: Double = 0.0
+    private var happyBlend: Double = 0.0
+    private var windedBlend: Double = 0.0
+    private var celebrationBlend: Double = 0.0
+    private var pawBlurBlend: Double = 0.0
+    private var sweatBlend: Double = 0.0
+
+    // Idle micro-behaviors
+    private var nextIdleActionAt: TimeInterval
+    private var idleActionEndAt: TimeInterval = 0
+    private var currentIdleAction: IdleSubAction = .none
+    private var yawnAmount: Double = 0.0
+    private var eyeOpenness: Double = 1.0
+    private var eyeGlanceX: Double = 0.0
+
+    private var continuousPhase: Double = 0.0
+
+    public init(now: TimeInterval = 0, sleepTimeoutSeconds: TimeInterval = 120.0) {
+        self.sleepTimeoutSeconds = sleepTimeoutSeconds
+        self.lastStepTime = now
+        self.stateEnteredAt = now
+        self.lastActivityTime = now
+        self.nextIdleActionAt = now + 2.4
+    }
+
+    /// True when the pet is fully settled in `.sleeping` and app timers/displayLink can pause.
+    public var isFullyAsleep: Bool {
+        state == .sleeping && sleepBlend > 0.99 && manualSliderWPM == nil
+    }
+
+    public func recordKeyEvent(_ event: ReducedKeyEvent) {
+        lastActivityTime = event.timestamp
+        if state == .sleeping {
+            wakeUp(at: event.timestamp, withInitialTap: event.category)
+            rateTracker.record(event)
+            return
+        }
+
+        let isPB = rateTracker.record(event)
+        let intensity = min(1.3, rateTracker.smoothedCPS / 10.0)
+
+        switch event.category {
+        case .leftHand:
+            motion.triggerPawTap(isLeft: true, intensity: intensity, tuning: tuning, reduceMotion: reduceMotion)
+        case .rightHand:
+            motion.triggerPawTap(isLeft: false, intensity: intensity, tuning: tuning, reduceMotion: reduceMotion)
+        case .delete:
+            // Cute quick double-nudge / head tilt on backspace
+            motion.triggerPawTap(isLeft: false, intensity: max(0.45, intensity), tuning: tuning, reduceMotion: reduceMotion)
+        case .shortcut:
+            // Gentle double-paw tap on shortcut
+            motion.triggerPawTap(isLeft: true, intensity: 0.45, tuning: tuning, reduceMotion: reduceMotion)
+            motion.triggerPawTap(isLeft: false, intensity: 0.45, tuning: tuning, reduceMotion: reduceMotion)
+        }
+
+        if isPB {
+            triggerNewPersonalBest(at: event.timestamp)
+        }
+    }
+
+    public func recordPermissionFreeCounterDelta(_ delta: UInt32, at now: TimeInterval) {
+        guard delta > 0 else { return }
+        lastActivityTime = now
+        if state == .sleeping {
+            wakeUp(at: now, withInitialTap: .leftHand)
+        }
+        let categories = rateTracker.recordCounterDelta(delta, at: now)
+        let intensity = min(1.2, rateTracker.smoothedCPS / 10.0)
+        if let last = categories.last {
+            motion.triggerPawTap(isLeft: last == .leftHand, intensity: intensity, tuning: tuning, reduceMotion: reduceMotion)
+        }
+    }
+
+    public func triggerPetted(at now: TimeInterval) {
+        lastActivityTime = now
+        if state == .sleeping {
+            wakeUp(at: now, withInitialTap: nil)
+        }
+        timedOverlayKind = .petted
+        timedOverlayUntil = now + 1.45
+        transition(to: .petted, at: now)
+        motion.triggerStretchHop(tuning: tuning, reduceMotion: reduceMotion)
+    }
+
+    public func triggerNewPersonalBest(at now: TimeInterval) {
+        lastActivityTime = now
+        if state == .sleeping {
+            wakeUp(at: now, withInitialTap: nil)
+        }
+        timedOverlayKind = .newPersonalBest
+        timedOverlayUntil = now + 1.85
+        transition(to: .newPersonalBest, at: now)
+        motion.triggerAnticipationDip(tuning: tuning, reduceMotion: reduceMotion)
+    }
+
+    public func forceSleep(at now: TimeInterval) {
+        manualSliderWPM = nil
+        rateTracker.reset(at: now)
+        timedOverlayKind = nil
+        reachedFrenzyRecently = false
+        lastActivityTime = now - sleepTimeoutSeconds - 1.0
+        transition(to: .sleeping, at: now)
+    }
+
+    public func wakeUp(at now: TimeInterval, withInitialTap initialTap: KeyCategory? = nil) {
+        lastActivityTime = now
+        timedOverlayKind = .waking
+        timedOverlayUntil = now + 0.62
+        transition(to: .waking, at: now)
+        motion.triggerAnticipationDip(tuning: tuning, reduceMotion: reduceMotion)
+        if let initialTap {
+            motion.triggerPawTap(isLeft: initialTap == .leftHand, intensity: 0.4, tuning: tuning, reduceMotion: reduceMotion)
+        }
+    }
+
+    @discardableResult
+    public func step(at now: TimeInterval) -> PetRenderSnapshot {
+        let dt = max(0.001, min(now - lastStepTime, 0.1))
+        lastStepTime = now
+        continuousPhase += dt
+
+        // 1. Determine live WPM/CPS (either live keyboard or preview slider)
+        let effectiveCPS: Double
+        let effectiveWPM: Double
+        if let sliderWPM = manualSliderWPM {
+            effectiveWPM = max(0, sliderWPM)
+            effectiveCPS = effectiveWPM / 12.0
+            if effectiveWPM > 0.5 {
+                lastActivityTime = now
+                if state == .sleeping {
+                    wakeUp(at: now, withInitialTap: nil)
+                }
+                syntheticTapAccumulator += dt * effectiveCPS
+                while syntheticTapAccumulator >= 1.0 {
+                    syntheticTapAccumulator -= 1.0
+                    syntheticPawLeft.toggle()
+                    let intensity = min(1.3, effectiveCPS / 10.0)
+                    motion.triggerPawTap(isLeft: syntheticPawLeft, intensity: intensity, tuning: tuning, reduceMotion: reduceMotion)
+                }
+            } else {
+                syntheticTapAccumulator = 0
+            }
+        } else {
+            rateTracker.step(dt: dt, at: now)
+            effectiveCPS = rateTracker.smoothedCPS
+            effectiveWPM = rateTracker.smoothedWPM
+        }
+
+        // 2. State transitions (smooth, priority-ordered)
+        if let overlay = timedOverlayKind, now < timedOverlayUntil {
+            if state != overlay {
+                transition(to: overlay, at: now)
+            }
+            // Trigger upward stretch mid-way through waking / PB anticipation!
+            let elapsed = now - stateEnteredAt
+            if overlay == .waking && elapsed > 0.13 && elapsed < 0.13 + dt * 1.5 {
+                motion.triggerStretchHop(tuning: tuning, reduceMotion: reduceMotion)
+            } else if overlay == .newPersonalBest && elapsed > 0.11 && elapsed < 0.11 + dt * 1.5 {
+                motion.triggerStretchHop(tuning: tuning, reduceMotion: reduceMotion)
+            }
+        } else {
+            timedOverlayKind = nil
+
+            if effectiveCPS >= 9.5 { // >= 114 WPM
+                reachedFrenzyRecently = true
+                frenzyPeakUntil = now + 4.0
+                if state != .frenzy { transition(to: .frenzy, at: now) }
+            } else if reachedFrenzyRecently && (now - lastActivityTime >= 0.45) && effectiveCPS < 2.2 {
+                reachedFrenzyRecently = false
+                timedOverlayKind = .winded
+                timedOverlayUntil = now + 2.6
+                transition(to: .winded, at: now)
+            } else if effectiveCPS >= 4.2 { // ~50 - 114 WPM
+                if state != .tappingFast { transition(to: .tappingFast, at: now) }
+            } else if effectiveCPS > 0.15 { // > ~2 WPM
+                if state != .tappingSlow { transition(to: .tappingSlow, at: now) }
+            } else {
+                // Typing stopped or near 0
+                if reachedFrenzyRecently && now < frenzyPeakUntil + 2.6 {
+                    reachedFrenzyRecently = false
+                    timedOverlayKind = .winded
+                    timedOverlayUntil = now + 2.6
+                    transition(to: .winded, at: now)
+                } else if now - lastActivityTime >= sleepTimeoutSeconds && manualSliderWPM == nil {
+                    if state != .sleeping { transition(to: .sleeping, at: now) }
+                } else {
+                    if state != .idle { transition(to: .idle, at: now) }
+                }
+            }
+        }
+
+        // 3. Smooth channel blending (never hard cut!)
+        let blendFast = 1.0 - exp(-dt / 0.14)
+        let blendSlow = 1.0 - exp(-dt / 0.35)
+
+        sleepBlend += ((state == .sleeping ? 1.0 : 0.0) - sleepBlend) * blendSlow
+        happyBlend += ((state == .petted ? 1.0 : 0.0) - happyBlend) * blendFast
+        windedBlend += ((state == .winded ? 1.0 : 0.0) - windedBlend) * blendFast
+        celebrationBlend += ((state == .newPersonalBest ? 1.0 : 0.0) - celebrationBlend) * blendFast
+        pawBlurBlend += ((state == .frenzy ? 1.0 : 0.0) - pawBlurBlend) * blendFast
+        sweatBlend += (((state == .frenzy || state == .winded) ? 1.0 : 0.0) - sweatBlend) * blendFast
+
+        // 4. Idle micro-animations (blink, glance, yawn)
+        updateIdleMicroActions(at: now, dt: dt)
+
+        // 5. Target pose & spring step
+        let intensity = min(1.3, effectiveCPS / 10.0)
+        var targetScaleY = 1.0
+        var targetOffsetY = 0.0
+        var targetLean = 0.0
+        var targetTuft = 0.0
+
+        switch state {
+        case .sleeping:
+            let breath = reduceMotion ? 0.0 : sin(continuousPhase * 1.4) * 0.03
+            targetScaleY = 0.90 + breath
+            targetOffsetY = -0.06
+            targetTuft = reduceMotion ? -0.18 : (-0.18 + sin(continuousPhase * 1.4 - 0.6) * 0.04)
+        case .waking:
+            let p = min(1.0, (now - stateEnteredAt) / 0.62)
+            if p < 0.22 {
+                // Anticipation dip
+                targetScaleY = 0.86
+                targetOffsetY = -0.06
+            } else if p < 0.72 {
+                // Big stretch!
+                targetScaleY = 1.16
+                targetOffsetY = 0.08
+            } else {
+                targetScaleY = 1.0
+                targetOffsetY = 0.0
+            }
+        case .idle:
+            let breath = reduceMotion ? 0.0 : sin(continuousPhase * 2.2) * 0.022
+            targetScaleY = 1.0 + breath - yawnAmount * 0.06
+            targetOffsetY = yawnAmount * 0.03
+            targetLean = eyeGlanceX * 0.06
+            targetTuft = reduceMotion ? 0.0 : sin(continuousPhase * 2.2 - 0.5) * 0.06
+        case .tappingSlow, .tappingFast, .frenzy:
+            // Continuous rhythmic subtle groove scaled by intensity
+            targetScaleY = 1.0 - min(0.08, intensity * 0.06)
+            targetTuft = reduceMotion ? 0.0 : sin(continuousPhase * (4.0 + intensity * 6.0)) * (0.04 + intensity * 0.08)
+        case .winded:
+            let pant = reduceMotion ? 0.0 : sin(continuousPhase * 6.5) * 0.045
+            targetScaleY = 0.93 + pant
+            targetOffsetY = -0.04 + pant * 0.4
+            targetTuft = -0.22 + (reduceMotion ? 0.0 : pant * 0.9)
+        case .petted:
+            let purr = reduceMotion ? 0.0 : sin(continuousPhase * 10.0) * 0.03
+            targetScaleY = 0.94 + purr
+            targetLean = reduceMotion ? 0.0 : sin(continuousPhase * 4.5) * 0.14
+            targetTuft = reduceMotion ? 0.0 : sin(continuousPhase * 4.5 - 0.4) * 0.18
+        case .newPersonalBest:
+            let p = min(1.0, (now - stateEnteredAt) / 1.85)
+            targetScaleY = p < 0.15 ? 0.84 : (1.0 + sin(p * .pi * 3.0) * 0.09)
+            targetOffsetY = p < 0.15 ? -0.06 : max(0.0, sin(p * .pi * 2.5)) * 0.18
+        }
+
+        motion.step(
+            dt: dt,
+            targetScaleY: targetScaleY,
+            targetOffsetY: targetOffsetY,
+            targetLean: targetLean,
+            targetTuftAngle: targetTuft,
+            tuning: tuning,
+            reduceMotion: reduceMotion
+        )
+
+        // Volume-preserving squash & stretch
+        let sy = motion.scaleY
+        let sx = 1.0 / max(0.75, sqrt(sy))
+
+        // Eye openness combines sleep, blink, and happy squint
+        let activeEyeOpen = max(0.0, eyeOpenness * (1.0 - sleepBlend) * (1.0 - happyBlend * 0.85))
+
+        return PetRenderSnapshot(
+            state: state,
+            liveWPM: effectiveWPM,
+            liveCPS: effectiveCPS,
+            intensity: intensity,
+            scaleX: sx,
+            scaleY: sy,
+            bodyOffsetY: motion.bodyOffsetY,
+            bodyLean: motion.bodyLean,
+            tuftAngle: motion.tuftAngle,
+            leftPawPress: motion.leftPawPress,
+            rightPawPress: motion.rightPawPress,
+            eyeOpenness: activeEyeOpen,
+            eyeGlanceX: eyeGlanceX,
+            yawnAmount: yawnAmount,
+            happySquint: happyBlend,
+            windedAmount: windedBlend,
+            sleepProgress: sleepBlend,
+            sleepZPhase: continuousPhase,
+            pawBlurAmount: pawBlurBlend,
+            sweatAmount: sweatBlend,
+            sparkPhase: continuousPhase,
+            celebrationAmount: celebrationBlend
+        )
+    }
+
+    private func transition(to newState: PetState, at now: TimeInterval) {
+        state = newState
+        stateEnteredAt = now
+    }
+
+    private func updateIdleMicroActions(at now: TimeInterval, dt: TimeInterval) {
+        guard state == .idle || state == .tappingSlow else {
+            currentIdleAction = .none
+            eyeOpenness += (1.0 - eyeOpenness) * min(1.0, dt * 14.0)
+            eyeGlanceX += (0.0 - eyeGlanceX) * min(1.0, dt * 10.0)
+            yawnAmount += (0.0 - yawnAmount) * min(1.0, dt * 10.0)
+            return
+        }
+
+        if now >= nextIdleActionAt && currentIdleAction == .none {
+            // Deterministic-ish pleasant cycle without heavy RNG
+            let slot = Int(now * 10) % 7
+            if state == .idle && slot == 0 {
+                currentIdleAction = .yawn
+                idleActionEndAt = now + 1.3
+                nextIdleActionAt = now + 6.5
+            } else if state == .idle && (slot == 1 || slot == 2) {
+                currentIdleAction = (slot == 1) ? .glanceLeft : .glanceRight
+                idleActionEndAt = now + 1.1
+                nextIdleActionAt = now + 4.2
+            } else {
+                currentIdleAction = .blink
+                idleActionEndAt = now + 0.16
+                nextIdleActionAt = now + 3.1 + Double(slot) * 0.45
+            }
+        }
+
+        if currentIdleAction != .none && now >= idleActionEndAt {
+            currentIdleAction = .none
+        }
+
+        let targetOpen: Double
+        let targetGlance: Double
+        let targetYawn: Double
+
+        switch currentIdleAction {
+        case .none:
+            targetOpen = 1.0
+            targetGlance = 0.0
+            targetYawn = 0.0
+        case .blink:
+            targetOpen = 0.08
+            targetGlance = 0.0
+            targetYawn = 0.0
+        case .glanceLeft:
+            targetOpen = 1.0
+            targetGlance = -0.8
+            targetYawn = 0.0
+        case .glanceRight:
+            targetOpen = 1.0
+            targetGlance = 0.8
+            targetYawn = 0.0
+        case .yawn:
+            targetOpen = 0.35
+            targetGlance = 0.0
+            targetYawn = 1.0
+        }
+
+        let rate = currentIdleAction == .blink ? 28.0 : 9.0
+        let alpha = 1.0 - exp(-dt * rate)
+        eyeOpenness += (targetOpen - eyeOpenness) * alpha
+        eyeGlanceX += (targetGlance - eyeGlanceX) * alpha
+        yawnAmount += (targetYawn - yawnAmount) * alpha
+    }
+}

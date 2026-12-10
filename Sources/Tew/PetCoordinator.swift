@@ -1,0 +1,283 @@
+import AppKit
+import Darwin
+import Foundation
+import QuartzCore
+import TewCore
+
+@MainActor
+final class PetCoordinator: NSObject, ObservableObject {
+    let inputMonitor = InputMonitorService()
+    let menuBar = MenuBarPetController()
+    let stateMachine: PetStateMachine
+
+    @Published var snapshot: PetRenderSnapshot
+    @Published var useManualSlider: Bool = false {
+        didSet {
+            stateMachine.manualSliderWPM = useManualSlider ? manualWPM : nil
+            if useManualSlider { ensureDisplayLinkRunning() }
+        }
+    }
+    @Published var manualWPM: Double = 48.0 {
+        didSet {
+            if useManualSlider {
+                stateMachine.manualSliderWPM = manualWPM
+                ensureDisplayLinkRunning()
+            }
+        }
+    }
+    @Published var sleepTimeoutSeconds: TimeInterval = 120.0 {
+        didSet { stateMachine.sleepTimeoutSeconds = sleepTimeoutSeconds }
+    }
+    @Published var tuning: MotionTuning = .default {
+        didSet { stateMachine.tuning = tuning }
+    }
+
+    @Published var systemReduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    @Published var systemLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @Published var overrideReduceMotion: Bool? = nil {
+        didSet { applyMotionEnvironment() }
+    }
+    @Published var overrideLowPowerMode: Bool? = nil {
+        didSet { applyMotionEnvironment() }
+    }
+
+    @Published private(set) var liveCPUPercent: Double = 0.0
+    @Published private(set) var liveMemoryMB: Double = 0.0
+    @Published private(set) var displayLinkActive: Bool = false
+
+    private var displayLink: CADisplayLink?
+    private var previewRenderers: [ObjectIdentifier: PetLayerRenderer] = [:]
+    private var reduceMotionObserver: NSObjectProtocol?
+    private var lowPowerObserver: NSObjectProtocol?
+
+    private var lastCpuNs: UInt64 = 0
+    private var lastWallNs: UInt64 = 0
+    private var metricsCounter: Int = 0
+
+    var effectiveReduceMotion: Bool {
+        overrideReduceMotion ?? systemReduceMotion
+    }
+
+    var effectiveLowPowerMode: Bool {
+        overrideLowPowerMode ?? systemLowPowerMode
+    }
+
+    var onOpenPreviewRequested: (() -> Void)?
+
+    override init() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let sm = PetStateMachine(now: now, sleepTimeoutSeconds: 120.0)
+        self.stateMachine = sm
+        self.snapshot = sm.step(at: now)
+        super.init()
+
+        applyMotionEnvironment()
+        wireCallbacks()
+        observeSystemSettings()
+        ensureDisplayLinkRunning()
+    }
+
+    func shutdown() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkActive = false
+        inputMonitor.shutdown()
+        menuBar.shutdown()
+        if let obs = reduceMotionObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            reduceMotionObserver = nil
+        }
+        if let obs = lowPowerObserver {
+            NotificationCenter.default.removeObserver(obs)
+            lowPowerObserver = nil
+        }
+    }
+
+    func registerPreviewRenderer(_ renderer: PetLayerRenderer) {
+        previewRenderers[ObjectIdentifier(renderer)] = renderer
+        if stateMachine.isFullyAsleep {
+            renderer.startNativeSleepAnimation(reduceMotion: effectiveReduceMotion)
+        } else {
+            renderer.render(snapshot: snapshot)
+        }
+    }
+
+    func unregisterPreviewRenderer(_ renderer: PetLayerRenderer) {
+        previewRenderers.removeValue(forKey: ObjectIdentifier(renderer))
+    }
+
+    func triggerTap(isLeft: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateMachine.recordKeyEvent(ReducedKeyEvent(timestamp: now, category: isLeft ? .leftHand : .rightHand))
+        ensureDisplayLinkRunning()
+    }
+
+    func triggerPetted() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateMachine.triggerPetted(at: now)
+        ensureDisplayLinkRunning()
+    }
+
+    func triggerPersonalBest() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateMachine.triggerNewPersonalBest(at: now)
+        ensureDisplayLinkRunning()
+    }
+
+    func sleepNow() {
+        useManualSlider = false
+        let now = ProcessInfo.processInfo.systemUptime
+        stateMachine.forceSleep(at: now)
+        ensureDisplayLinkRunning()
+    }
+
+    func wakeUp() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateMachine.wakeUp(at: now)
+        ensureDisplayLinkRunning()
+    }
+
+    private func wireCallbacks() {
+        inputMonitor.onKeyEvent = { [weak self] event in
+            guard let self else { return }
+            self.stateMachine.recordKeyEvent(event)
+            self.ensureDisplayLinkRunning()
+        }
+
+        inputMonitor.onCounterDelta = { [weak self] delta in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.stateMachine.recordPermissionFreeCounterDelta(delta, at: now)
+            self.ensureDisplayLinkRunning()
+        }
+
+        menuBar.onLeftClick = { [weak self] in
+            self?.onOpenPreviewRequested?()
+        }
+        menuBar.onOpenPreview = { [weak self] in
+            self?.onOpenPreviewRequested?()
+        }
+        menuBar.onPetGesture = { [weak self] in
+            self?.triggerPetted()
+        }
+        menuBar.onSleepNow = { [weak self] in
+            self?.sleepNow()
+        }
+        menuBar.onQuit = {
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func observeSystemSettings() {
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.systemReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                self.applyMotionEnvironment()
+            }
+        }
+
+        lowPowerObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.systemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+                self.applyMotionEnvironment()
+            }
+        }
+    }
+
+    private func applyMotionEnvironment() {
+        stateMachine.reduceMotion = effectiveReduceMotion
+        stateMachine.lowPowerMode = effectiveLowPowerMode
+        updateFrameRateRange()
+    }
+
+    private func updateFrameRateRange() {
+        guard let link = displayLink else { return }
+        if effectiveLowPowerMode || effectiveReduceMotion {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+        } else {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 60)
+        }
+    }
+
+    private func ensureDisplayLinkRunning() {
+        inputMonitor.setSleeping(false)
+        guard displayLink == nil else { return }
+        if let link = menuBar.makeDisplayLink(target: self, selector: #selector(onDisplayFrame(_:))) {
+            displayLink = link
+            updateFrameRateRange()
+            link.add(to: .main, forMode: .common)
+            displayLinkActive = true
+        }
+    }
+
+    private func pauseDisplayLinkForSleep() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkActive = false
+        inputMonitor.setSleeping(true)
+        menuBar.enterNativeSleep(reduceMotion: effectiveReduceMotion)
+        for renderer in previewRenderers.values {
+            renderer.startNativeSleepAnimation(reduceMotion: effectiveReduceMotion)
+        }
+    }
+
+    @objc private func onDisplayFrame(_ link: CADisplayLink) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let snap = stateMachine.step(at: now)
+        snapshot = snap
+
+        menuBar.render(snapshot: snap)
+        for renderer in previewRenderers.values {
+            renderer.render(snapshot: snap)
+        }
+
+        metricsCounter += 1
+        if metricsCounter % 30 == 0 {
+            sampleSelfProcessMetrics()
+        }
+
+        if stateMachine.isFullyAsleep && previewRenderers.isEmpty {
+            pauseDisplayLinkForSleep()
+        } else if stateMachine.isFullyAsleep && !previewRenderers.isEmpty {
+            // Even with preview window open, drop to native CA sleep animation (0 timers!)
+            pauseDisplayLinkForSleep()
+        }
+    }
+
+    private func sampleSelfProcessMetrics() {
+        let nowWall = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        var rusage = rusage_info_v4()
+        let rc = withUnsafeMutablePointer(to: &rusage) { ptr in
+            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rusagePtr in
+                proc_pid_rusage(getpid(), RUSAGE_INFO_V4, rusagePtr)
+            }
+        }
+        let cpuNs: UInt64 = (rc == 0) ? (rusage.ri_user_time + rusage.ri_system_time) : 0
+        if lastWallNs > 0 && nowWall > lastWallNs && cpuNs >= lastCpuNs {
+            liveCPUPercent = (Double(cpuNs - lastCpuNs) / Double(nowWall - lastWallNs)) * 100.0
+        }
+        lastWallNs = nowWall
+        lastCpuNs = cpuNs
+
+        var vmInfo = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<natural_t>.stride)
+        let kr = withUnsafeMutablePointer(to: &vmInfo) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+            }
+        }
+        if kr == KERN_SUCCESS {
+            liveMemoryMB = Double(vmInfo.phys_footprint) / (1024.0 * 1024.0)
+        }
+    }
+}

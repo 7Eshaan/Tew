@@ -7,9 +7,26 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
+        .library(name: "TewCore", targets: ["TewCore"]),
+        .executable(name: "Tew", targets: ["Tew"]),
         .executable(name: "TewSpike", targets: ["TewSpike"])
     ],
     targets: [
+        .target(
+            name: "TewCore",
+            path: "Sources/TewCore"
+        ),
+        .executableTarget(
+            name: "Tew",
+            dependencies: ["TewCore"],
+            path: "Sources/Tew",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("SwiftUI")
+            ]
+        ),
         .executableTarget(
             name: "TewSpike",
             path: "Sources/TewSpike",
@@ -19,6 +36,11 @@ let package = Package(
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("SwiftUI")
             ]
+        ),
+        .testTarget(
+            name: "TewCoreTests",
+            dependencies: ["TewCore"],
+            path: "Tests/TewCoreTests"
         )
     ]
 )

@@ -1,0 +1,140 @@
+import AppKit
+import QuartzCore
+import TewCore
+
+/// Manages the NSStatusItem and attaches the Core Animation pet layer directly to NSStatusBarButton.
+@MainActor
+final class MenuBarPetController: NSResponder {
+    let statusItem: NSStatusItem
+    let renderer: PetLayerRenderer
+
+    var onLeftClick: (() -> Void)?
+    var onPetGesture: (() -> Void)?
+    var onOpenPreview: (() -> Void)?
+    var onSleepNow: (() -> Void)?
+    var onQuit: (() -> Void)?
+
+    private var appearanceObservation: NSKeyValueObservation?
+    private var trackingArea: NSTrackingArea?
+    private var hoverStrokeCount: Int = 0
+    private var lastHoverTime: TimeInterval = 0
+    private var lastHoverX: CGFloat = 0
+
+    override init() {
+        let item = NSStatusBar.system.statusItem(withLength: 36)
+        self.statusItem = item
+        let scale = item.button?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        self.renderer = PetLayerRenderer(size: CGSize(width: 36, height: 22), scale: scale, style: .menuBarAdaptive)
+        super.init()
+
+        configureButton()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func shutdown() {
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        if let button = statusItem.button, let area = trackingArea {
+            button.removeTrackingArea(area)
+            trackingArea = nil
+        }
+    }
+
+    func render(snapshot: PetRenderSnapshot) {
+        renderer.render(snapshot: snapshot)
+    }
+
+    func enterNativeSleep(reduceMotion: Bool) {
+        renderer.startNativeSleepAnimation(reduceMotion: reduceMotion)
+    }
+
+    func makeDisplayLink(target: Any, selector: Selector) -> CADisplayLink? {
+        statusItem.button?.displayLink(target: target, selector: selector)
+    }
+
+    private func configureButton() {
+        guard let button = statusItem.button else { return }
+        button.title = ""
+        button.image = nil
+        button.toolTip = "Tew — Click to preview, hover & rub to pet"
+        button.wantsLayer = true
+        button.target = self
+        button.action = #selector(handleButtonAction(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+
+        if let hostLayer = button.layer {
+            hostLayer.addSublayer(renderer.rootLayer)
+        }
+
+        renderer.applyAppearance(button.effectiveAppearance)
+        appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] btn, _ in
+            Task { @MainActor [weak self] in
+                self?.renderer.applyAppearance(btn.effectiveAppearance)
+            }
+        }
+
+        let area = NSTrackingArea(
+            rect: button.bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        button.addTrackingArea(area)
+        trackingArea = area
+    }
+
+    @objc private func handleButtonAction(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || (event?.modifierFlags.contains(.control) == true) {
+            showContextMenu(from: sender)
+        } else {
+            onLeftClick?()
+        }
+    }
+
+    @objc override func mouseMoved(with event: NSEvent) {
+        guard let button = statusItem.button else { return }
+        let loc = button.convert(event.locationInWindow, from: nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastHoverTime > 0.8 {
+            hoverStrokeCount = 0
+            lastHoverX = loc.x
+        }
+        if abs(loc.x - lastHoverX) >= 4.0 {
+            hoverStrokeCount += 1
+            lastHoverX = loc.x
+            lastHoverTime = now
+            if hoverStrokeCount >= 2 {
+                hoverStrokeCount = 0
+                onPetGesture?()
+            }
+        }
+    }
+
+    @objc override func mouseExited(with event: NSEvent) {
+        hoverStrokeCount = 0
+    }
+
+    private func showContextMenu(from button: NSStatusBarButton) {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Animation Preview & Tuning...", action: #selector(menuOpenPreview), keyEquivalent: "")
+        menu.addItem(withTitle: "Pet Tew", action: #selector(menuPet), keyEquivalent: "")
+        menu.addItem(withTitle: "Sleep Now", action: #selector(menuSleep), keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Tew", action: #selector(menuQuit), keyEquivalent: "q")
+        for item in menu.items {
+            item.target = self
+        }
+        statusItem.menu = menu
+        button.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func menuOpenPreview() { onOpenPreview?() }
+    @objc private func menuPet() { onPetGesture?() }
+    @objc private func menuSleep() { onSleepNow?() }
+    @objc private func menuQuit() { onQuit?() }
+}
