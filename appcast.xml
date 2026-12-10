@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Tew Updates</title>
+    <link>https://raw.githubusercontent.com/7Eshaan/Tew/main/appcast.xml</link>
+    <description>Updates for Tew for macOS</description>
+    <language>en</language>
+    <item>
+      <title>Version 0.1.0</title>
+      <pubDate>Thu, 10 Dec 2026 12:00:00 +0000</pubDate>
+      <enclosure
+        url="https://github.com/7Eshaan/Tew/releases/download/v0.1.0/Tew-0.1.0.dmg"
+        sparkle:version="1"
+        sparkle:shortVersionString="0.1.0"
+        sparkle:edSignature="REPLACE_WITH_SPARKLE_SIGN_UPDATE_SIGNATURE"
+        length="0"
+        type="application/octet-stream" />
+    </item>
+  </channel>
+</rss>

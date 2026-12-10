@@ -15,6 +15,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
     public var pitchVariationEnabled: Bool = true
     public var autoMuteWhenMicInUse: Bool = true
     public var customSoundFileName: String? = nil
+    public var hasCompletedOnboarding: Bool = false
 
     public init(
         petName: String = "Tew",
@@ -28,7 +29,8 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         soundVolume: Double = 0.65,
         pitchVariationEnabled: Bool = true,
         autoMuteWhenMicInUse: Bool = true,
-        customSoundFileName: String? = nil
+        customSoundFileName: String? = nil,
+        hasCompletedOnboarding: Bool = false
     ) {
         self.petName = petName
         self.showWPMInMenuBar = showWPMInMenuBar
@@ -42,6 +44,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         self.pitchVariationEnabled = pitchVariationEnabled
         self.autoMuteWhenMicInUse = autoMuteWhenMicInUse
         self.customSoundFileName = customSoundFileName
+        self.hasCompletedOnboarding = hasCompletedOnboarding
     }
 
     public init(from decoder: Decoder) throws {
@@ -58,6 +61,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         pitchVariationEnabled = try c.decodeIfPresent(Bool.self, forKey: .pitchVariationEnabled) ?? true
         autoMuteWhenMicInUse = try c.decodeIfPresent(Bool.self, forKey: .autoMuteWhenMicInUse) ?? true
         customSoundFileName = try c.decodeIfPresent(String.self, forKey: .customSoundFileName)
+        hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
     }
 }
 

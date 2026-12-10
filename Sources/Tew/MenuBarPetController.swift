@@ -91,6 +91,25 @@ final class MenuBarPetController: NSResponder {
         statusItem.button?.displayLink(target: target, selector: selector)
     }
 
+    /// Detects if the menu bar item is turned off in System Settings, occluded, or clipped by notch/overflow.
+    func detectVisibilityIssue() -> String? {
+        if !statusItem.isVisible {
+            return "Tew's menu bar icon is disabled in System Settings."
+        }
+        guard let button = statusItem.button, let win = button.window else {
+            return "Tew's menu bar icon has no active menu bar space (overflow or hidden)."
+        }
+        if !win.occlusionState.contains(.visible) || win.frame.width < 4 {
+            return "Tew's menu bar icon is pushed into overflow or hidden behind the notch."
+        }
+        if let screen = win.screen, let rightArea = screen.auxiliaryTopRightArea {
+            if win.frame.minX < rightArea.minX - 2 {
+                return "Tew's menu bar icon appears clipped by the MacBook camera notch."
+            }
+        }
+        return nil
+    }
+
     private func configureButton() {
         guard let button = statusItem.button else { return }
         button.title = ""

@@ -55,7 +55,7 @@ mkdir -p "$MACOS_DIR"
 lipo -create "$ARM_BIN" "$X86_BIN" -output "$MACOS_DIR/Tew"
 lipo -create "$ARM_HOOK" "$X86_HOOK" -output "$MACOS_DIR/TewHook"
 
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -82,12 +82,27 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>SUFeedURL</key>
+    <string>https://raw.githubusercontent.com/7Eshaan/Tew/main/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>${SPARKLE_PUBLIC_ED_KEY:-REPLACE_WITH_SPARKLE_PUBLIC_EDDSA_KEY}</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
 </dict>
 </plist>
 EOF
 
-codesign --force --sign - "$MACOS_DIR/TewHook"
-codesign --force --sign - "$APP_DIR"
+SIGN_IDENTITY="${DEVELOPER_ID_IDENTITY:--}"
+ENTITLEMENTS="$ROOT_DIR/packaging/Tew.entitlements"
+
+if [ "$SIGN_IDENTITY" = "-" ]; then
+  codesign --force --sign - "$MACOS_DIR/TewHook"
+  codesign --force --sign - "$APP_DIR"
+else
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$MACOS_DIR/TewHook"
+  codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_IDENTITY" "$APP_DIR"
+fi
+
 lipo -info "$MACOS_DIR/Tew"
 lipo -info "$MACOS_DIR/TewHook"
-echo "Built universal signed app: $APP_DIR"
+echo "Built universal signed app: $APP_DIR (identity: $SIGN_IDENTITY)"

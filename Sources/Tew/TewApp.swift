@@ -7,6 +7,10 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var coordinator: PetCoordinator!
     private var popover: NSPopover?
     private var previewWindow: NSWindow?
+    private var shareWindow: NSWindow?
+    private var onboardingWindow: NSWindow?
+    private var hiddenMenuBarWindow: NSWindow?
+    private var screenObserver: NSObjectProtocol?
 
     static func main() {
         let app = NSApplication.shared
@@ -26,7 +30,17 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.showPreviewWindow()
         }
         coordinator.onOpenSharePreviewRequested = { [weak self] in
-            self?.showSharePlaceholder()
+            self?.showShareWindow()
+        }
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkMenuBarVisibilityAfterDelay()
+            }
         }
 
         let args = ProcessInfo.processInfo.arguments
@@ -38,17 +52,33 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
+        if let gifOutPath = args.first(where: { $0.hasPrefix("--export-demo-gif=") })?
+            .replacingOccurrences(of: "--export-demo-gif=", with: "") {
+            let url = URL(fileURLWithPath: gifOutPath)
+            try? PetSnapshotRenderer.exportTypingGIF(selection: coordinator.activeSpriteSelection, to: url)
+            NSApp.terminate(nil)
+            return
+        }
+
         if args.contains("--preview") {
             showPreviewWindow()
         } else if !args.contains("--background") {
-            // Briefly open the popover on launch so the user sees Tew right away
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                self?.showPopover()
+            if !coordinator.preferences.hasCompletedOnboarding {
+                showOnboardingWindow()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.showPopover()
+                }
             }
+            checkMenuBarVisibilityAfterDelay()
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let obs = screenObserver {
+            NotificationCenter.default.removeObserver(obs)
+            screenObserver = nil
+        }
         coordinator?.shutdown()
     }
 
@@ -74,7 +104,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 coordinator: coordinator,
                 inputMonitor: coordinator.inputMonitor,
                 onShareDay: { [weak self] in
-                    self?.showSharePlaceholder()
+                    self?.showShareWindow()
                 },
                 onOpenSettings: { [weak self] in
                     self?.closePopover()
@@ -116,11 +146,16 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             inputMonitor: coordinator.inputMonitor,
             spriteManager: coordinator.spriteManager,
             micMonitor: coordinator.micMonitor,
-            soundEngine: coordinator.soundEngine
+            soundEngine: coordinator.soundEngine,
+            loginService: coordinator.loginService,
+            updateChecker: coordinator.updateChecker,
+            onShowOnboarding: { [weak self] in
+                self?.showOnboardingWindow()
+            }
         )
         let hosting = NSHostingView(rootView: view)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 590),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -134,15 +169,103 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         previewWindow = win
     }
 
-    private func showSharePlaceholder() {
+    func showShareWindow() {
         closePopover()
-        let alert = NSAlert()
-        alert.messageText = "Share My Day"
-        alert.informativeText = "One-click share card & GIF/video export will be added in Milestone 5."
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "OK")
+        let view = ShareDayWindowView(coordinator: coordinator)
+        let hosting = NSHostingView(rootView: view)
+        if let win = shareWindow {
+            win.contentView = hosting
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 676, height: 420),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Share My Day with \(coordinator.preferences.petName)"
+        win.contentView = hosting
+        win.isReleasedWhenClosed = false
+        win.center()
+        win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        shareWindow = win
+    }
+
+    func showOnboardingWindow() {
+        let view = OnboardingWindowView(
+            coordinator: coordinator,
+            inputMonitor: coordinator.inputMonitor,
+            loginService: coordinator.loginService,
+            onFinish: { [weak self] in
+                self?.onboardingWindow?.close()
+                self?.showPopover()
+            }
+        )
+        let hosting = NSHostingView(rootView: view)
+        if let win = onboardingWindow {
+            win.contentView = hosting
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 430),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Welcome to Tew"
+        win.contentView = hosting
+        win.isReleasedWhenClosed = false
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        onboardingWindow = win
+    }
+
+    private func checkMenuBarVisibilityAfterDelay() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self else { return }
+            if let issue = self.coordinator.menuBar.detectVisibilityIssue() {
+                self.showHiddenMenuBarWindow(reason: issue)
+            }
+        }
+    }
+
+    private func showHiddenMenuBarWindow(reason: String) {
+        let view = HiddenMenuBarWindowView(
+            reason: reason,
+            onOpenSettings: { [weak self] in
+                self?.hiddenMenuBarWindow?.close()
+                self?.showPreviewWindow()
+            },
+            onDismiss: { [weak self] in
+                self?.hiddenMenuBarWindow?.close()
+            }
+        )
+        let hosting = NSHostingView(rootView: view)
+        if let win = hiddenMenuBarWindow {
+            win.contentView = hosting
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 340),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Tew — Menu Bar Visibility"
+        win.contentView = hosting
+        win.isReleasedWhenClosed = false
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        hiddenMenuBarWindow = win
     }
 
     private func runSmokeVerification() async {

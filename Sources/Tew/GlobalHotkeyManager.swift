@@ -1,22 +1,29 @@
 import Carbon
 import Foundation
 
-/// Registers a system-wide mute shortcut (Control + Option + M) via Carbon HIToolbox.
-/// Works without requiring Accessibility or Input Monitoring permissions.
+/// Registers system-wide Carbon HIToolbox shortcuts:
+/// - Control + Option + M: Toggle typing sounds mute
+/// - Control + Option + T: Open Tew Settings / Popover fallback (useful if menu bar is crowded)
 @MainActor
 final class GlobalHotkeyManager {
-    private var hotKeyRef: EventHotKeyRef?
+    private var muteHotKeyRef: EventHotKeyRef?
+    private var openHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
     var onMuteToggle: (() -> Void)?
+    var onOpenTew: (() -> Void)?
 
     init() {
-        registerMuteShortcut()
+        registerShortcuts()
     }
 
     func shutdown() {
-        if let hk = hotKeyRef {
+        if let hk = muteHotKeyRef {
             UnregisterEventHotKey(hk)
-            hotKeyRef = nil
+            muteHotKeyRef = nil
+        }
+        if let hk = openHotKeyRef {
+            UnregisterEventHotKey(hk)
+            openHotKeyRef = nil
         }
         if let eh = eventHandlerRef {
             RemoveEventHandler(eh)
@@ -24,7 +31,7 @@ final class GlobalHotkeyManager {
         }
     }
 
-    private func registerMuteShortcut() {
+    private func registerShortcuts() {
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -43,12 +50,18 @@ final class GlobalHotkeyManager {
         guard status == noErr else { return }
         eventHandlerRef = handlerRef
 
-        let hotKeyID = EventHotKeyID(signature: 0x5445574D, id: 1) // 'TEWM'
-        // Virtual keyCode 46 = 'M'; Control + Option
         let modifiers = UInt32(controlKey | optionKey)
-        var hkRef: EventHotKeyRef?
-        if RegisterEventHotKey(46, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hkRef) == noErr {
-            hotKeyRef = hkRef
+
+        // Control + Option + M (keyCode 46)
+        var muteRef: EventHotKeyRef?
+        if RegisterEventHotKey(46, modifiers, EventHotKeyID(signature: 0x5445574D, id: 1), GetApplicationEventTarget(), 0, &muteRef) == noErr {
+            muteHotKeyRef = muteRef
+        }
+
+        // Control + Option + T (keyCode 17)
+        var openRef: EventHotKeyRef?
+        if RegisterEventHotKey(17, modifiers, EventHotKeyID(signature: 0x54455754, id: 2), GetApplicationEventTarget(), 0, &openRef) == noErr {
+            openHotKeyRef = openRef
         }
     }
 
@@ -64,12 +77,17 @@ final class GlobalHotkeyManager {
             nil,
             &hotKeyID
         )
-        guard status == noErr, hotKeyID.id == 1 else {
+        guard status == noErr else {
             return OSStatus(eventNotHandledErr)
         }
         let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
+        let id = hotKeyID.id
         Task { @MainActor in
-            manager.onMuteToggle?()
+            if id == 1 {
+                manager.onMuteToggle?()
+            } else if id == 2 {
+                manager.onOpenTew?()
+            }
         }
         return noErr
     }

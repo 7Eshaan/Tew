@@ -26,8 +26,10 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("CoreAudio"),
+                .linkedFramework("ImageIO"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreGraphics"),
+                .linkedFramework("ServiceManagement"),
                 .linkedFramework("SwiftUI")
             ]
         ),
@@ -44,8 +46,10 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("CoreAudio"),
+                .linkedFramework("ImageIO"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreGraphics"),
+                .linkedFramework("ServiceManagement"),
                 .linkedFramework("SwiftUI")
             ]
         ),

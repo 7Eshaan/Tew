@@ -16,6 +16,8 @@ final class PetCoordinator: NSObject, ObservableObject {
     let spriteManager = SpritePackManager()
     let agentSocket = AgentSocketServer()
     let agentTracker: AgentSessionTracker
+    let loginService = LaunchAtLoginService()
+    let updateChecker = UpdateChecker()
 
     @Published var snapshot: PetRenderSnapshot
     @Published var statsSnapshot: TypingStatsSnapshot
@@ -232,6 +234,9 @@ final class PetCoordinator: NSObject, ObservableObject {
         hotkeyManager.onMuteToggle = { [weak self] in
             guard let self else { return }
             self.preferences.typingSoundsEnabled.toggle()
+        }
+        hotkeyManager.onOpenTew = { [weak self] in
+            self?.onOpenPreviewRequested?()
         }
 
         agentSocket.onPacket = { [weak self] packet in

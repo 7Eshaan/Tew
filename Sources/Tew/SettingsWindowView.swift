@@ -18,6 +18,9 @@ struct SettingsWindowView: View {
     @ObservedObject var spriteManager: SpritePackManager
     @ObservedObject var micMonitor: MicActivityMonitor
     @ObservedObject var soundEngine: SoundEngine
+    @ObservedObject var loginService: LaunchAtLoginService
+    @ObservedObject var updateChecker: UpdateChecker
+    var onShowOnboarding: () -> Void
 
     @State private var selectedTab: SettingsTab = .customization
     @State private var isDropTargeted: Bool = false
@@ -51,6 +54,50 @@ struct SettingsWindowView: View {
             case .motion:
                 AnimationPreviewWindowView(coordinator: coordinator, inputMonitor: inputMonitor)
             }
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { loginService.isEnabled },
+                    set: { loginService.setEnabled($0) }
+                ))
+                .controlSize(.small)
+
+                if loginService.requiresApproval {
+                    Button("Approve in Settings") {
+                        loginService.openLoginItemsSettings()
+                    }
+                    .controlSize(.mini)
+                }
+
+                Spacer()
+
+                Text(updateChecker.statusMessage)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                if updateChecker.availableDownloadURL != nil {
+                    Button("Download Update") {
+                        updateChecker.openDownloadPage()
+                    }
+                    .controlSize(.small)
+                }
+
+                Button(updateChecker.isChecking ? "Checking…" : "Check for Updates") {
+                    updateChecker.checkForUpdates()
+                }
+                .disabled(updateChecker.isChecking)
+                .controlSize(.small)
+
+                Button("Welcome Tour") {
+                    onShowOnboarding()
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
         }
         .frame(width: 680)
     }

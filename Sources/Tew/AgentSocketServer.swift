@@ -50,12 +50,10 @@ final class AgentSocketServer {
         socketFD = fd
         socketPath = path
 
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: socketQueue)
-        source.setEventHandler { [weak self] in
-            self?.drainSocket(fd: fd)
-        }
-        source.setCancelHandler {
-            close(fd)
+        let source = Self.makeSource(fd: fd, queue: socketQueue) { [weak self] packet in
+            Task { @MainActor [weak self] in
+                self?.onPacket?(packet)
+            }
         }
         readSource = source
         source.resume()
@@ -75,17 +73,26 @@ final class AgentSocketServer {
         }
     }
 
-    private nonisolated func drainSocket(fd: Int32) {
-        var buffer = [UInt8](repeating: 0, count: 2048)
-        while true {
-            let n = recv(fd, &buffer, buffer.count, 0)
-            if n <= 0 { break }
-            let data = Data(buffer[0..<n])
-            if let packet = try? JSONDecoder().decode(AgentHookPacket.self, from: data) {
-                Task { @MainActor [weak self] in
-                    self?.onPacket?(packet)
+    private nonisolated static func makeSource(
+        fd: Int32,
+        queue: DispatchQueue,
+        onPacket: @escaping @Sendable (AgentHookPacket) -> Void
+    ) -> DispatchSourceRead {
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler {
+            var buffer = [UInt8](repeating: 0, count: 2048)
+            while true {
+                let n = recv(fd, &buffer, buffer.count, 0)
+                if n <= 0 { break }
+                let data = Data(buffer[0..<n])
+                if let packet = try? JSONDecoder().decode(AgentHookPacket.self, from: data) {
+                    onPacket(packet)
                 }
             }
         }
+        source.setCancelHandler {
+            close(fd)
+        }
+        return source
     }
 }

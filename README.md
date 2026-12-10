@@ -1,0 +1,44 @@
+# Tew
+
+A tiny, 100% native Swift 6 menu bar pet for macOS 14+ that reacts to your typing rhythm and AI coding agents — built with AppKit, SwiftUI, and Core Animation.
+
+![Tew typing demo](docs/tew-demo.gif)
+
+---
+
+## Features
+
+- **Expressive Menu Bar Pet:** Original sprout/mochi creature (`Sprout`, `Pebble`, `Dew`) with continuous typing speed, left/right paw mapping, squash & stretch, anticipation, leaf-tuft spring lag, idle blinks/glances/yawns, frenzy blur paws & sparks, winded cool-down, hover-rub petting, and drifting sleep `Z`s.
+- **Permission-Free Out of the Box:** Reacts immediately using `CGEventSource.counterForEventType`. Granting **Input Monitoring** unlocks left/right paws, exact WPM (`1h`, `6h`, `12h`, `24h` averages + sparkline), best burst, and day streaks.
+- **AI Coding Agents (Off by Default):** Official lifecycle hooks for **Claude Code**, **Codex**, and **Cursor** — shows a tiny laptop when working, waves with an amber dot when waiting on you, celebrates completion, and tracks active session & daily agent time.
+- **Low-Latency Typing Sounds (Off by Default):** 4 synthesized sound packs (`Soft`, `Mechanical`, `Bubble`, `Wood`), pitch variation, custom clip import, global mute shortcut (`⌃⌥M`), and automatic CoreAudio mic-in-use muting.
+- **Custom Sprite Packs:** Switch between 3 built-in sprites or drag-and-drop custom folders validated against [docs/SPRITE_PACK_FORMAT.md](docs/SPRITE_PACK_FORMAT.md).
+- **Share My Day:** One-click Share Card PNG + X post draft, plus looping GIF and `.mp4` video export.
+- **Ultra-Lightweight:** Core Animation layers on `NSStatusBarButton` (no Electron, no web views, `~0.00%` CPU and zero active display-link timers while asleep, `~14 MB` memory).
+
+---
+
+## Privacy
+
+- **Zero accounts, zero analytics, zero ads.**
+- **Tew never reads, logs, stores, or transmits what you type.** Each key event is reduced in memory to a timestamp and coarse category (`leftHand`, `rightHand`, `delete`, `shortcut`), then immediately discarded.
+- **AI agent hooks never read prompts or code.** `TewHook` ignores `stdin` completely and emits only `(provider, state, pid, timestamp)` over a local Unix datagram socket (`~/Library/Application Support/Tew/agent.sock`).
+- **Config safety:** Before modifying `~/.claude/settings.json`, `~/.codex/hooks.json`, or `~/.cursor/hooks.json`, Tew displays the exact diff, backs up the existing file, merges non-destructively, and cleanly removes only Tew entries when toggled off.
+- **Network:** The *only* network request Tew can ever make is checking `appcast.xml` for app updates.
+
+---
+
+## Build & Run from Source
+
+```bash
+chmod +x scripts/build-tew.sh
+./scripts/build-tew.sh
+open build/Tew.app
+```
+
+Run unit tests (`TewCoreTests`):
+```bash
+swift test
+```
+
+See [docs/SHIPPING.md](docs/SHIPPING.md) for Developer ID signing, Hardened Runtime notarization, Sparkle EdDSA setup, and Homebrew Cask publishing.
