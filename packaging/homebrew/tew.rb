@@ -17,9 +17,9 @@ cask "tew" do
 
   app "Tew.app"
 
-  postflight_steps do
+  preflight_steps do
     on_macos do
-      run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Tew.app"]
+      run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{staged_path}}/Tew.app"]
     end
   end
 
