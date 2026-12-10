@@ -66,6 +66,10 @@ final class MenuBarPetController: NSResponder {
         }
     }
 
+    func setSpriteSelection(_ selection: SpriteSelection) {
+        renderer.setSpriteSelection(selection)
+    }
+
     func setShowWPMInMenuBar(_ enabled: Bool) {
         guard showWPMInMenuBar != enabled else { return }
         showWPMInMenuBar = enabled

@@ -8,16 +8,22 @@ enum PetRenderStyle: Sendable {
     case fullColor
 }
 
-/// Pure Core Animation vector renderer for Tew.
-/// Used identically on NSStatusBarButton.layer (34x22) and SwiftUI NSViewRepresentable previews.
+/// Pure Core Animation vector & custom-frame renderer for Tew.
+/// Used identically on NSStatusBarButton.layer (36x22) and SwiftUI NSViewRepresentable previews.
 @MainActor
 final class PetLayerRenderer {
     let rootLayer: CALayer
     private let style: PetRenderStyle
     private var canvasSize: CGSize
+    private var isDarkAppearance: Bool = false
+
+    private var selection: SpriteSelection = .builtIn(.sprout)
+    private var loadedFrames: [String: CGImage] = [:]
 
     // Scene hierarchy
     private let characterContainer = CALayer()
+    private let customFrameLayer = CALayer()
+
     private let bodyLayer = CAShapeLayer()
     private let blushLeftLayer = CAShapeLayer()
     private let blushRightLayer = CAShapeLayer()
@@ -55,10 +61,29 @@ final class PetLayerRenderer {
         rootLayer.frame = CGRect(origin: .zero, size: size)
         rootLayer.isGeometryFlipped = false
         rootLayer.contentsScale = scale
+        isDarkAppearance = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
         buildHierarchy(scale: scale)
         layoutGeometry()
-        applyColors(isDark: NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        applyColors(isDark: isDarkAppearance)
+    }
+
+    func setSpriteSelection(_ newSelection: SpriteSelection) {
+        guard newSelection != selection else { return }
+        selection = newSelection
+        loadedFrames.removeAll()
+
+        if case .custom(let pack) = newSelection, pack.manifest.kind == .frames {
+            for (key, url) in pack.resolvedFrameURLs {
+                if let img = SpritePackManager.loadSafeCGImage(at: url) {
+                    loadedFrames[key] = img
+                }
+            }
+        }
+
+        updateVectorVsFrameVisibility()
+        layoutGeometry()
+        applyColors(isDark: isDarkAppearance)
     }
 
     func updateLayout(size: CGSize, scale: CGFloat) {
@@ -72,6 +97,7 @@ final class PetLayerRenderer {
 
     func applyAppearance(_ appearance: NSAppearance) {
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        isDarkAppearance = isDark
         applyColors(isDark: isDark)
     }
 
@@ -93,23 +119,39 @@ final class PetLayerRenderer {
         bodyTransform = CATransform3DScale(bodyTransform, CGFloat(snapshot.scaleX), CGFloat(snapshot.scaleY), 1)
         characterContainer.transform = bodyTransform
 
-        // Leaf tuft spring lag
+        // If custom frame pack, pick matching safe CGImage frame
+        if case .custom(let pack) = selection, pack.manifest.kind == .frames, let frames = pack.manifest.frames {
+            let chosenKey: String
+            if snapshot.sleepProgress > 0.5, let s = frames.sleep {
+                chosenKey = s
+            } else if snapshot.happySquint > 0.3 || snapshot.celebrationAmount > 0.3, let h = frames.happy {
+                chosenKey = h
+            } else if snapshot.pawBlurAmount > 0.4, let f = frames.frenzy {
+                chosenKey = f
+            } else if snapshot.leftPawPress > snapshot.rightPawPress && snapshot.leftPawPress > 0.25, let l = frames.tapLeft {
+                chosenKey = l
+            } else if snapshot.rightPawPress > 0.25, let r = frames.tapRight {
+                chosenKey = r
+            } else {
+                chosenKey = frames.idle
+            }
+            customFrameLayer.contents = loadedFrames[chosenKey] ?? loadedFrames[frames.idle]
+        }
+
+        // Leaf tuft / crown spring lag
         tuftLayer.transform = CATransform3DMakeRotation(CGFloat(snapshot.tuftAngle), 0, 0, 1)
 
-        // Left & right paw strikes (raise slightly on anticipation, strike downward onto desk)
+        // Left & right paw strikes
         let pawStroke = 3.6 * unit
         let leftLift = CGFloat(snapshot.leftPawPress) * pawStroke
         let rightLift = CGFloat(snapshot.rightPawPress) * pawStroke
-        // Paws bounce UP-and-DOWN onto the desk baseline
         leftPawLayer.transform = CATransform3DMakeTranslation(0, -leftLift * 0.65 + (leftLift > 0 ? 1.2 * unit : 0), 0)
         rightPawLayer.transform = CATransform3DMakeTranslation(0, -rightLift * 0.65 + (rightLift > 0 ? 1.2 * unit : 0), 0)
 
-        // Paw blur arcs during frenzy
         let blurAlpha = Float(snapshot.pawBlurAmount)
         leftPawBlur.opacity = blurAlpha * (0.45 + 0.55 * Float(abs(sin(snapshot.sparkPhase * 22.0))))
         rightPawBlur.opacity = blurAlpha * (0.45 + 0.55 * Float(abs(cos(snapshot.sparkPhase * 22.0))))
 
-        // Eyes: open vs closed (sleep/blink) vs happy (^ ^)
         let openFactor = snapshot.eyeOpenness
         let happyFactor = snapshot.happySquint
         let sleepFactor = snapshot.sleepProgress
@@ -123,12 +165,10 @@ final class PetLayerRenderer {
         leftPupil.opacity = showOpen
         rightPupil.opacity = showOpen
 
-        // Scale sclera vertically for blinking smoothness
         let eyeScaleY = CGFloat(max(0.12, openFactor))
         leftEyeContainer.transform = CATransform3DMakeScale(1, eyeScaleY, 1)
         rightEyeContainer.transform = CATransform3DMakeScale(1, eyeScaleY, 1)
 
-        // Glance offset
         let glanceShift = CGFloat(snapshot.eyeGlanceX) * 0.9 * unit
         leftPupil.transform = CATransform3DMakeTranslation(glanceShift, 0, 0)
         rightPupil.transform = CATransform3DMakeTranslation(glanceShift, 0, 0)
@@ -138,18 +178,15 @@ final class PetLayerRenderer {
         leftHappyEye.opacity = showHappy
         rightHappyEye.opacity = showHappy
 
-        // Blush cheeks (petted, happy, or slight warmth during frenzy)
         let blushOpacity = Float(max(happyFactor, snapshot.intensity * 0.25)) * (1.0 - Float(sleepFactor))
         blushLeftLayer.opacity = min(0.85, blushOpacity)
         blushRightLayer.opacity = min(0.85, blushOpacity)
 
-        // Mouth (yawn / winded panting 'o')
         let mouthOpen = max(snapshot.yawnAmount, snapshot.windedAmount * (0.55 + 0.35 * abs(sin(snapshot.sparkPhase * 7.0))))
         mouthLayer.opacity = Float(min(1.0, mouthOpen * 1.3))
         let mScale = CGFloat(0.4 + 0.85 * mouthOpen)
         mouthLayer.transform = CATransform3DMakeScale(mScale, mScale, 1)
 
-        // Sweat drop (frenzy / winded)
         let sweatOp = Float(snapshot.sweatAmount)
         sweatLayer.opacity = sweatOp
         if sweatOp > 0.01 {
@@ -157,10 +194,8 @@ final class PetLayerRenderer {
             sweatLayer.transform = CATransform3DMakeTranslation(0, CGFloat(-dropCycle * 2.5 * unit), 0)
         }
 
-        // Drifting Z's when sleeping
         updateSleepZs(opacity: Float(sleepFactor), phase: snapshot.sleepZPhase, unit: unit)
 
-        // Sparks (frenzy or new personal best)
         let sparkStrength = max(snapshot.pawBlurAmount * 0.85, snapshot.celebrationAmount)
         updateSparks(strength: Float(sparkStrength), phase: snapshot.sparkPhase, unit: unit, isCelebration: snapshot.celebrationAmount > 0.2)
 
@@ -189,17 +224,20 @@ final class PetLayerRenderer {
         leftClosedEye.opacity = 1
         rightClosedEye.opacity = 1
         sparkLayers.forEach { $0.opacity = 0 }
+
+        if case .custom(let pack) = selection, pack.manifest.kind == .frames, let frames = pack.manifest.frames {
+            let key = frames.sleep ?? frames.idle
+            customFrameLayer.contents = loadedFrames[key] ?? loadedFrames[frames.idle]
+        }
         CATransaction.commit()
 
         guard !reduceMotion else {
-            // Static peaceful sleep pose under Reduce Motion
             for (idx, z) in zLayers.enumerated() {
                 z.opacity = idx == 0 ? 0.75 : 0.0
             }
             return
         }
 
-        // Gentle breathing handled by WindowServer GPU
         let breath = CAKeyframeAnimation(keyPath: "transform.scale.y")
         breath.values = [0.90, 0.94, 0.90]
         breath.duration = 3.2
@@ -244,6 +282,10 @@ final class PetLayerRenderer {
     private func buildHierarchy(scale: CGFloat) {
         rootLayer.addSublayer(characterContainer)
 
+        customFrameLayer.contentsGravity = .resizeAspect
+        customFrameLayer.isHidden = true
+        characterContainer.addSublayer(customFrameLayer)
+
         characterContainer.addSublayer(tuftLayer)
         tuftLayer.addSublayer(tuftVeinLayer)
 
@@ -286,9 +328,45 @@ final class PetLayerRenderer {
         updateContentsScale(scale, on: rootLayer)
     }
 
+    private func updateVectorVsFrameVisibility() {
+        let isFramePack: Bool
+        if case .custom(let pack) = selection, pack.manifest.kind == .frames {
+            isFramePack = true
+        } else {
+            isFramePack = false
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        customFrameLayer.isHidden = !isFramePack
+        let vectorLayers: [CALayer] = [
+            tuftLayer, bodyLayer, blushLeftLayer, blushRightLayer, mouthLayer,
+            leftEyeContainer, rightEyeContainer, leftClosedEye, rightClosedEye,
+            leftHappyEye, rightHappyEye, leftPawLayer, rightPawLayer,
+            leftPawBlur, rightPawBlur, sweatLayer
+        ]
+        for l in vectorLayers {
+            l.isHidden = isFramePack
+        }
+        CATransaction.commit()
+    }
+
     private func updateContentsScale(_ scale: CGFloat, on layer: CALayer) {
         layer.contentsScale = scale
         layer.sublayers?.forEach { updateContentsScale(scale, on: $0) }
+    }
+
+    private var activeShapeVariant: BuiltInSpriteID {
+        switch selection {
+        case .builtIn(let id):
+            return id
+        case .custom(let pack):
+            switch pack.manifest.vector?.bodyShape {
+            case "pebble": return .pebble
+            case "dew": return .dew
+            default: return .sprout
+            }
+        }
     }
 
     private func layoutGeometry() {
@@ -298,85 +376,151 @@ final class PetLayerRenderer {
         let cx = w * 0.5
         let baseY = h * 0.14
 
-        // Character container anchored near bottom-center for natural squash & stretch
-        let bodyW = 20.0 * unit
-        let bodyH = 14.5 * unit
         characterContainer.bounds = CGRect(x: 0, y: 0, width: w, height: h)
         characterContainer.anchorPoint = CGPoint(x: 0.5, y: 0.18)
         characterContainer.position = CGPoint(x: cx, y: h * 0.18)
 
-        // Original mochi-drop creature silhouette (flat-ish cozy bottom, rounded crown)
+        customFrameLayer.frame = CGRect(x: w * 0.08, y: h * 0.06, width: w * 0.84, height: h * 0.88)
+
+        let shape = activeShapeVariant
+        let bodyW: CGFloat
+        let bodyH: CGFloat
+        switch shape {
+        case .sprout:
+            bodyW = 20.0 * unit
+            bodyH = 14.5 * unit
+        case .pebble:
+            bodyW = 22.0 * unit
+            bodyH = 12.6 * unit
+        case .dew:
+            bodyW = 18.2 * unit
+            bodyH = 15.6 * unit
+        }
+
         let bx = cx - bodyW * 0.5
         let by = baseY
         let bodyPath = CGMutablePath()
-        bodyPath.move(to: CGPoint(x: bx + bodyW * 0.5, y: by + bodyH))
-        bodyPath.addCurve(
-            to: CGPoint(x: bx + bodyW, y: by + bodyH * 0.34),
-            control1: CGPoint(x: bx + bodyW * 0.88, y: by + bodyH),
-            control2: CGPoint(x: bx + bodyW, y: by + bodyH * 0.68)
-        )
-        bodyPath.addCurve(
-            to: CGPoint(x: bx + bodyW * 0.5, y: by),
-            control1: CGPoint(x: bx + bodyW, y: by + bodyH * 0.06),
-            control2: CGPoint(x: bx + bodyW * 0.78, y: by)
-        )
-        bodyPath.addCurve(
-            to: CGPoint(x: bx, y: by + bodyH * 0.34),
-            control1: CGPoint(x: bx + bodyW * 0.22, y: by),
-            control2: CGPoint(x: bx, y: by + bodyH * 0.06)
-        )
-        bodyPath.addCurve(
-            to: CGPoint(x: bx + bodyW * 0.5, y: by + bodyH),
-            control1: CGPoint(x: bx, y: by + bodyH * 0.68),
-            control2: CGPoint(x: bx + bodyW * 0.12, y: by + bodyH)
-        )
-        bodyPath.closeSubpath()
+
+        switch shape {
+        case .sprout:
+            bodyPath.move(to: CGPoint(x: bx + bodyW * 0.5, y: by + bodyH))
+            bodyPath.addCurve(
+                to: CGPoint(x: bx + bodyW, y: by + bodyH * 0.34),
+                control1: CGPoint(x: bx + bodyW * 0.88, y: by + bodyH),
+                control2: CGPoint(x: bx + bodyW, y: by + bodyH * 0.68)
+            )
+            bodyPath.addCurve(
+                to: CGPoint(x: bx + bodyW * 0.5, y: by),
+                control1: CGPoint(x: bx + bodyW, y: by + bodyH * 0.06),
+                control2: CGPoint(x: bx + bodyW * 0.78, y: by)
+            )
+            bodyPath.addCurve(
+                to: CGPoint(x: bx, y: by + bodyH * 0.34),
+                control1: CGPoint(x: bx + bodyW * 0.22, y: by),
+                control2: CGPoint(x: bx, y: by + bodyH * 0.06)
+            )
+            bodyPath.addCurve(
+                to: CGPoint(x: bx + bodyW * 0.5, y: by + bodyH),
+                control1: CGPoint(x: bx, y: by + bodyH * 0.68),
+                control2: CGPoint(x: bx + bodyW * 0.12, y: by + bodyH)
+            )
+            bodyPath.closeSubpath()
+
+        case .pebble:
+            // Wide cozy river-stone / cloud-puff curve
+            bodyPath.addRoundedRect(in: CGRect(x: bx, y: by, width: bodyW, height: bodyH), cornerWidth: bodyW * 0.44, cornerHeight: bodyH * 0.48)
+
+        case .dew:
+            // Tall pear/dewdrop bun
+            bodyPath.move(to: CGPoint(x: cx, y: by + bodyH))
+            bodyPath.addCurve(
+                to: CGPoint(x: bx + bodyW, y: by + bodyH * 0.28),
+                control1: CGPoint(x: cx + bodyW * 0.38, y: by + bodyH),
+                control2: CGPoint(x: bx + bodyW, y: by + bodyH * 0.62)
+            )
+            bodyPath.addCurve(
+                to: CGPoint(x: cx, y: by),
+                control1: CGPoint(x: bx + bodyW, y: by + bodyH * 0.04),
+                control2: CGPoint(x: cx + bodyW * 0.25, y: by)
+            )
+            bodyPath.addCurve(
+                to: CGPoint(x: bx, y: by + bodyH * 0.28),
+                control1: CGPoint(x: cx - bodyW * 0.25, y: by),
+                control2: CGPoint(x: bx, y: by + bodyH * 0.04)
+            )
+            bodyPath.addCurve(
+                to: CGPoint(x: cx, y: by + bodyH),
+                control1: CGPoint(x: bx, y: by + bodyH * 0.62),
+                control2: CGPoint(x: cx - bodyW * 0.38, y: by + bodyH)
+            )
+            bodyPath.closeSubpath()
+        }
         bodyLayer.path = bodyPath
         bodyLayer.lineWidth = max(1.1, 1.25 * unit)
 
-        // Leaf tuft sprouting from crown
-        let tuftW = 7.5 * unit
+        // Crown / Tuft per sprite variant
+        let tuftW = 8.0 * unit
         let tuftH = 6.2 * unit
         tuftLayer.bounds = CGRect(x: 0, y: 0, width: tuftW, height: tuftH)
-        tuftLayer.anchorPoint = CGPoint(x: 0.38, y: 0.05)
+        tuftLayer.anchorPoint = CGPoint(x: 0.45, y: 0.05)
         tuftLayer.position = CGPoint(x: cx, y: by + bodyH - 0.8 * unit)
 
-        let leafPath = CGMutablePath()
-        leafPath.move(to: CGPoint(x: tuftW * 0.38, y: 0))
-        leafPath.addQuadCurve(
-            to: CGPoint(x: tuftW * 0.92, y: tuftH * 0.92),
-            control: CGPoint(x: tuftW * 0.12, y: tuftH * 0.82)
-        )
-        leafPath.addQuadCurve(
-            to: CGPoint(x: tuftW * 0.38, y: 0),
-            control: CGPoint(x: tuftW * 0.98, y: tuftH * 0.22)
-        )
-        tuftLayer.path = leafPath
+        switch shape {
+        case .sprout:
+            let leafPath = CGMutablePath()
+            leafPath.move(to: CGPoint(x: tuftW * 0.45, y: 0))
+            leafPath.addQuadCurve(to: CGPoint(x: tuftW * 0.94, y: tuftH * 0.92), control: CGPoint(x: tuftW * 0.16, y: tuftH * 0.82))
+            leafPath.addQuadCurve(to: CGPoint(x: tuftW * 0.45, y: 0), control: CGPoint(x: tuftW * 0.98, y: tuftH * 0.22))
+            tuftLayer.path = leafPath
 
-        let veinPath = CGMutablePath()
-        veinPath.move(to: CGPoint(x: tuftW * 0.40, y: tuftH * 0.1))
-        veinPath.addQuadCurve(
-            to: CGPoint(x: tuftW * 0.78, y: tuftH * 0.72),
-            control: CGPoint(x: tuftW * 0.52, y: tuftH * 0.48)
-        )
-        tuftVeinLayer.path = veinPath
+            let veinPath = CGMutablePath()
+            veinPath.move(to: CGPoint(x: tuftW * 0.46, y: tuftH * 0.1))
+            veinPath.addQuadCurve(to: CGPoint(x: tuftW * 0.80, y: tuftH * 0.72), control: CGPoint(x: tuftW * 0.56, y: tuftH * 0.48))
+            tuftVeinLayer.path = veinPath
+            tuftVeinLayer.isHidden = false
+
+        case .pebble:
+            // Curled fern sprout
+            let fern = CGMutablePath()
+            fern.move(to: CGPoint(x: tuftW * 0.45, y: 0))
+            fern.addCurve(
+                to: CGPoint(x: tuftW * 0.78, y: tuftH * 0.72),
+                control1: CGPoint(x: tuftW * 0.38, y: tuftH * 0.85),
+                control2: CGPoint(x: tuftW * 0.95, y: tuftH * 0.98)
+            )
+            fern.addEllipse(in: CGRect(x: tuftW * 0.62, y: tuftH * 0.56, width: 2.2 * unit, height: 2.2 * unit))
+            tuftLayer.path = fern
+            tuftVeinLayer.isHidden = true
+
+        case .dew:
+            // Twin round antennae buds
+            let buds = CGMutablePath()
+            buds.move(to: CGPoint(x: tuftW * 0.34, y: 0))
+            buds.addLine(to: CGPoint(x: tuftW * 0.18, y: tuftH * 0.72))
+            buds.addEllipse(in: CGRect(x: tuftW * 0.04, y: tuftH * 0.56, width: 2.4 * unit, height: 2.4 * unit))
+            buds.move(to: CGPoint(x: tuftW * 0.56, y: 0))
+            buds.addLine(to: CGPoint(x: tuftW * 0.74, y: tuftH * 0.72))
+            buds.addEllipse(in: CGRect(x: tuftW * 0.60, y: tuftH * 0.56, width: 2.4 * unit, height: 2.4 * unit))
+            tuftLayer.path = buds
+            tuftVeinLayer.isHidden = true
+        }
+
         tuftVeinLayer.fillColor = nil
         tuftVeinLayer.lineWidth = max(0.7, 0.7 * unit)
         tuftVeinLayer.lineCap = .round
 
-        // Big expressive eyes
-        let eyeW = 3.5 * unit
-        let eyeH = 4.2 * unit
-        let eyeY = by + bodyH * 0.50
-        let eyeSpacing = 4.1 * unit
+        // Eyes
+        let eyeW = (shape == .pebble ? 3.2 : 3.5) * unit
+        let eyeH = (shape == .pebble ? 3.5 : 4.2) * unit
+        let eyeY = by + bodyH * 0.49
+        let eyeSpacing = (shape == .pebble ? 4.8 : (shape == .dew ? 3.7 : 4.1)) * unit
 
         leftEyeContainer.bounds = CGRect(x: 0, y: 0, width: eyeW, height: eyeH)
         leftEyeContainer.position = CGPoint(x: cx - eyeSpacing, y: eyeY)
         rightEyeContainer.bounds = CGRect(x: 0, y: 0, width: eyeW, height: eyeH)
         rightEyeContainer.position = CGPoint(x: cx + eyeSpacing, y: eyeY)
 
-        let scleraRect = CGRect(x: 0, y: 0, width: eyeW, height: eyeH)
-        let scleraPath = CGPath(ellipseIn: scleraRect, transform: nil)
+        let scleraPath = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: eyeW, height: eyeH), transform: nil)
         leftEyeSclera.path = scleraPath
         rightEyeSclera.path = scleraPath
 
@@ -387,7 +531,6 @@ final class PetLayerRenderer {
         leftPupil.path = pupilPath
         rightPupil.path = pupilPath
 
-        // Closed eyes (- -)
         let closedPathL = CGMutablePath()
         closedPathL.move(to: CGPoint(x: cx - eyeSpacing - 1.6 * unit, y: eyeY))
         closedPathL.addQuadCurve(to: CGPoint(x: cx - eyeSpacing + 1.6 * unit, y: eyeY), control: CGPoint(x: cx - eyeSpacing, y: eyeY - 1.3 * unit))
@@ -404,7 +547,6 @@ final class PetLayerRenderer {
         rightClosedEye.lineWidth = max(1.1, 1.15 * unit)
         rightClosedEye.lineCap = .round
 
-        // Happy eyes (^ ^)
         let happyPathL = CGMutablePath()
         happyPathL.move(to: CGPoint(x: cx - eyeSpacing - 1.7 * unit, y: eyeY - 0.5 * unit))
         happyPathL.addQuadCurve(to: CGPoint(x: cx - eyeSpacing + 1.7 * unit, y: eyeY - 0.5 * unit), control: CGPoint(x: cx - eyeSpacing, y: eyeY + 1.9 * unit))
@@ -421,16 +563,14 @@ final class PetLayerRenderer {
         rightHappyEye.lineWidth = max(1.2, 1.25 * unit)
         rightHappyEye.lineCap = .round
 
-        // Cheeks & Mouth
-        blushLeftLayer.path = CGPath(ellipseIn: CGRect(x: cx - 7.0 * unit, y: eyeY - 3.3 * unit, width: 2.6 * unit, height: 1.5 * unit), transform: nil)
-        blushRightLayer.path = CGPath(ellipseIn: CGRect(x: cx + 4.4 * unit, y: eyeY - 3.3 * unit, width: 2.6 * unit, height: 1.5 * unit), transform: nil)
+        blushLeftLayer.path = CGPath(ellipseIn: CGRect(x: cx - eyeSpacing - 2.9 * unit, y: eyeY - 3.3 * unit, width: 2.6 * unit, height: 1.5 * unit), transform: nil)
+        blushRightLayer.path = CGPath(ellipseIn: CGRect(x: cx + eyeSpacing + 0.3 * unit, y: eyeY - 3.3 * unit, width: 2.6 * unit, height: 1.5 * unit), transform: nil)
 
         let mouthR = 1.6 * unit
         mouthLayer.bounds = CGRect(x: 0, y: 0, width: mouthR * 2, height: mouthR * 2.2)
         mouthLayer.position = CGPoint(x: cx, y: by + bodyH * 0.27)
         mouthLayer.path = CGPath(ellipseIn: mouthLayer.bounds, transform: nil)
 
-        // Two tiny rounded paws flanking lower sides
         let pawW = 5.0 * unit
         let pawH = 3.8 * unit
         let pawY = by + 2.2 * unit
@@ -446,7 +586,6 @@ final class PetLayerRenderer {
         rightPawLayer.path = CGPath(roundedRect: rightPawLayer.bounds, cornerWidth: pawW * 0.48, cornerHeight: pawH * 0.48, transform: nil)
         rightPawLayer.lineWidth = max(0.9, 1.0 * unit)
 
-        // Frenzy paw speed blur arcs
         let blurArcL = CGMutablePath()
         blurArcL.move(to: CGPoint(x: cx - pawOffsetX - 2.2 * unit, y: pawY + 3.2 * unit))
         blurArcL.addQuadCurve(to: CGPoint(x: cx - pawOffsetX + 2.2 * unit, y: pawY + 3.2 * unit), control: CGPoint(x: cx - pawOffsetX, y: pawY + 5.6 * unit))
@@ -463,7 +602,6 @@ final class PetLayerRenderer {
         rightPawBlur.lineWidth = max(1.0, 1.1 * unit)
         rightPawBlur.lineCap = .round
 
-        // Sweat drop
         let swW = 2.6 * unit
         let swH = 3.8 * unit
         sweatLayer.bounds = CGRect(x: 0, y: 0, width: swW, height: swH)
@@ -475,7 +613,6 @@ final class PetLayerRenderer {
         swPath.addQuadCurve(to: CGPoint(x: swW * 0.5, y: swH), control: CGPoint(x: 0, y: swH * 0.65))
         sweatLayer.path = swPath
 
-        // Drifting Z text layers
         for (i, z) in zLayers.enumerated() {
             let fontSize = (4.8 + Double(i) * 1.1) * unit
             z.font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
@@ -484,7 +621,6 @@ final class PetLayerRenderer {
             z.position = CGPoint(x: cx + bodyW * 0.52 + CGFloat(i) * 1.4 * unit, y: by + bodyH * 0.65)
         }
 
-        // Spark diamonds
         let sparkSize = 2.4 * unit
         let spPath = CGMutablePath()
         spPath.move(to: CGPoint(x: sparkSize * 0.5, y: 0))
@@ -515,6 +651,8 @@ final class PetLayerRenderer {
             bodyLayer.fillColor = ink
             bodyLayer.strokeColor = halo
             tuftLayer.fillColor = ink
+            tuftLayer.strokeColor = halo
+            tuftLayer.lineWidth = max(0.8, bodyLayer.lineWidth * 0.65)
             tuftVeinLayer.strokeColor = inverse
 
             leftEyeSclera.fillColor = inverse
@@ -543,46 +681,91 @@ final class PetLayerRenderer {
             for s in sparkLayers { s.fillColor = NSColor.systemYellow.cgColor }
 
         case .fullColor:
-            let outline = NSColor(srgbRed: 0.14, green: 0.18, blue: 0.16, alpha: 1.0).cgColor
-            let creamBody = NSColor(srgbRed: 0.96, green: 0.98, blue: 0.93, alpha: 1.0).cgColor
-            let pawColor = NSColor(srgbRed: 0.91, green: 0.95, blue: 0.87, alpha: 1.0).cgColor
-            let leafGreen = NSColor(srgbRed: 0.25, green: 0.78, blue: 0.44, alpha: 1.0).cgColor
-            let leafVein = NSColor(srgbRed: 0.13, green: 0.52, blue: 0.27, alpha: 1.0).cgColor
-
-            bodyLayer.fillColor = creamBody
-            bodyLayer.strokeColor = outline
-            tuftLayer.fillColor = leafGreen
-            tuftLayer.strokeColor = outline
+            let palette = resolveFullColorPalette()
+            bodyLayer.fillColor = palette.body
+            bodyLayer.strokeColor = palette.outline
+            tuftLayer.fillColor = palette.tuft
+            tuftLayer.strokeColor = palette.outline
             tuftLayer.lineWidth = max(1.0, bodyLayer.lineWidth * 0.75)
-            tuftVeinLayer.strokeColor = leafVein
+            tuftVeinLayer.strokeColor = palette.outline.copy(alpha: 0.55)
 
-            leftEyeSclera.fillColor = outline
-            rightEyeSclera.fillColor = outline
+            leftEyeSclera.fillColor = palette.outline
+            rightEyeSclera.fillColor = palette.outline
             leftPupil.fillColor = NSColor.white.cgColor
             rightPupil.fillColor = NSColor.white.cgColor
 
-            leftClosedEye.strokeColor = outline
-            rightClosedEye.strokeColor = outline
-            leftHappyEye.strokeColor = outline
-            rightHappyEye.strokeColor = outline
+            leftClosedEye.strokeColor = palette.outline
+            rightClosedEye.strokeColor = palette.outline
+            leftHappyEye.strokeColor = palette.outline
+            rightHappyEye.strokeColor = palette.outline
             mouthLayer.fillColor = NSColor(srgbRed: 0.88, green: 0.42, blue: 0.45, alpha: 1.0).cgColor
 
-            blushLeftLayer.fillColor = NSColor(srgbRed: 1.0, green: 0.58, blue: 0.62, alpha: 0.65).cgColor
-            blushRightLayer.fillColor = NSColor(srgbRed: 1.0, green: 0.58, blue: 0.62, alpha: 0.65).cgColor
+            blushLeftLayer.fillColor = palette.blush.copy(alpha: 0.65)
+            blushRightLayer.fillColor = palette.blush.copy(alpha: 0.65)
 
-            leftPawLayer.fillColor = pawColor
-            leftPawLayer.strokeColor = outline
-            rightPawLayer.fillColor = pawColor
-            rightPawLayer.strokeColor = outline
-            leftPawBlur.strokeColor = outline.copy(alpha: 0.45)
-            rightPawBlur.strokeColor = outline.copy(alpha: 0.45)
+            leftPawLayer.fillColor = palette.paw
+            leftPawLayer.strokeColor = palette.outline
+            rightPawLayer.fillColor = palette.paw
+            rightPawLayer.strokeColor = palette.outline
+            leftPawBlur.strokeColor = palette.outline.copy(alpha: 0.45)
+            rightPawBlur.strokeColor = palette.outline.copy(alpha: 0.45)
 
             sweatLayer.fillColor = NSColor.systemTeal.cgColor
-            for z in zLayers { z.foregroundColor = isDark ? NSColor.white.withAlphaComponent(0.85).cgColor : outline }
+            for z in zLayers { z.foregroundColor = isDark ? NSColor.white.withAlphaComponent(0.85).cgColor : palette.outline }
             for s in sparkLayers { s.fillColor = NSColor.systemYellow.cgColor }
         }
 
         CATransaction.commit()
+    }
+
+    private func resolveFullColorPalette() -> (body: CGColor, paw: CGColor, outline: CGColor, tuft: CGColor, blush: CGColor) {
+        switch selection {
+        case .builtIn(.sprout):
+            return (
+                NSColor(srgbRed: 0.96, green: 0.98, blue: 0.93, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.91, green: 0.95, blue: 0.87, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.14, green: 0.18, blue: 0.16, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.25, green: 0.78, blue: 0.44, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 1.0, green: 0.58, blue: 0.62, alpha: 1.0).cgColor
+            )
+        case .builtIn(.pebble):
+            return (
+                NSColor(srgbRed: 0.93, green: 0.94, blue: 0.98, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.86, green: 0.88, blue: 0.95, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.18, green: 0.20, blue: 0.30, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.45, green: 0.54, blue: 0.94, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.96, green: 0.60, blue: 0.76, alpha: 1.0).cgColor
+            )
+        case .builtIn(.dew):
+            return (
+                NSColor(srgbRed: 1.0, green: 0.95, blue: 0.92, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.98, green: 0.88, blue: 0.83, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.24, green: 0.16, blue: 0.16, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 0.97, green: 0.52, blue: 0.42, alpha: 1.0).cgColor,
+                NSColor(srgbRed: 1.0, green: 0.52, blue: 0.52, alpha: 1.0).cgColor
+            )
+        case .custom(let pack):
+            if let vec = pack.manifest.vector {
+                let body = Self.cgColor(fromHex: vec.bodyHex) ?? NSColor.white.cgColor
+                let outline = Self.cgColor(fromHex: vec.outlineHex) ?? NSColor.black.cgColor
+                let tuft = Self.cgColor(fromHex: vec.tuftHex) ?? NSColor.systemGreen.cgColor
+                let blush = Self.cgColor(fromHex: vec.blushHex) ?? NSColor.systemPink.cgColor
+                return (body, body, outline, tuft, blush)
+            }
+            return (
+                NSColor.white.cgColor, NSColor.white.cgColor,
+                NSColor.black.cgColor, NSColor.systemGreen.cgColor, NSColor.systemPink.cgColor
+            )
+        }
+    }
+
+    private static func cgColor(fromHex hex: String) -> CGColor? {
+        guard hex.hasPrefix("#"), hex.count == 7,
+              let val = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        let r = CGFloat((val >> 16) & 0xFF) / 255.0
+        let g = CGFloat((val >> 8) & 0xFF) / 255.0
+        let b = CGFloat(val & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor
     }
 
     private func updateSleepZs(opacity: Float, phase: Double, unit: CGFloat) {

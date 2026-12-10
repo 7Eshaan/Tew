@@ -111,18 +111,21 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
-        let view = AnimationPreviewWindowView(
+        let view = SettingsWindowView(
             coordinator: coordinator,
-            inputMonitor: coordinator.inputMonitor
+            inputMonitor: coordinator.inputMonitor,
+            spriteManager: coordinator.spriteManager,
+            micMonitor: coordinator.micMonitor,
+            soundEngine: coordinator.soundEngine
         )
         let hosting = NSHostingView(rootView: view)
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 660, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 540),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
-        win.title = "Tew — Settings & Animation Tuning"
+        win.title = "Tew — Settings & Customization"
         win.contentView = hosting
         win.isReleasedWhenClosed = false
         win.center()

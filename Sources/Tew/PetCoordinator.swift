@@ -10,6 +10,10 @@ final class PetCoordinator: NSObject, ObservableObject {
     let menuBar = MenuBarPetController()
     let stateMachine: PetStateMachine
     let statsEngine: TypingStatsEngine
+    let soundEngine = SoundEngine()
+    let micMonitor = MicActivityMonitor()
+    let hotkeyManager = GlobalHotkeyManager()
+    let spriteManager = SpritePackManager()
 
     @Published var snapshot: PetRenderSnapshot
     @Published var statsSnapshot: TypingStatsSnapshot
@@ -19,11 +23,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     @Published var preferences: TewPreferences {
         didSet {
             TewStorage.savePreferences(preferences)
-            menuBar.setShowWPMInMenuBar(preferences.showWPMInMenuBar)
-            stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
-            if sleepTimeoutSeconds != preferences.sleepTimeoutSeconds {
-                sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
-            }
+            syncPreferencesToSubsystems()
         }
     }
     @Published var isPopoverOpen: Bool = false {
@@ -74,6 +74,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     private var previewRenderers: [ObjectIdentifier: PetLayerRenderer] = [:]
     private var reduceMotionObserver: NSObjectProtocol?
     private var lowPowerObserver: NSObjectProtocol?
+    private var micObserverTask: Task<Void, Never>?
 
     private var lastCpuNs: UInt64 = 0
     private var lastWallNs: UInt64 = 0
@@ -110,7 +111,7 @@ final class PetCoordinator: NSObject, ObservableObject {
         self.statsSnapshot = engine.snapshot(now: wallNow, liveSmoothedWPM: initialSnap.liveWPM)
         super.init()
 
-        menuBar.setShowWPMInMenuBar(prefs.showWPMInMenuBar)
+        syncPreferencesToSubsystems()
         applyMotionEnvironment()
         wireCallbacks()
         observeSystemSettings()
@@ -119,6 +120,10 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     func shutdown() {
         persistStatsIfDirty(force: true)
+        micObserverTask?.cancel()
+        hotkeyManager.shutdown()
+        micMonitor.shutdown()
+        soundEngine.shutdown()
         displayLink?.invalidate()
         displayLink = nil
         displayLinkActive = false
@@ -134,7 +139,16 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
     }
 
+    var activeSpriteSelection: SpriteSelection {
+        if let customID = preferences.selectedCustomSpriteID,
+           let pack = spriteManager.pack(withID: customID) {
+            return .custom(pack)
+        }
+        return .builtIn(preferences.selectedBuiltInSprite)
+    }
+
     func registerPreviewRenderer(_ renderer: PetLayerRenderer) {
+        renderer.setSpriteSelection(activeSpriteSelection)
         previewRenderers[ObjectIdentifier(renderer)] = renderer
         if stateMachine.isFullyAsleep {
             renderer.startNativeSleepAnimation(reduceMotion: effectiveReduceMotion)
@@ -182,6 +196,8 @@ final class PetCoordinator: NSObject, ObservableObject {
         inputMonitor.onKeyEvent = { [weak self] event in
             guard let self else { return }
             self.stateMachine.recordKeyEvent(event)
+            self.soundEngine.isSleeping = false
+            self.soundEngine.playKeystroke(category: event.category)
             let newBest = self.statsEngine.record(category: event.category, at: Date().timeIntervalSince1970)
             self.statsDirty = true
             if newBest {
@@ -194,7 +210,14 @@ final class PetCoordinator: NSObject, ObservableObject {
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
             self.stateMachine.recordPermissionFreeCounterDelta(delta, at: now)
+            self.soundEngine.isSleeping = false
+            self.soundEngine.playKeystroke(category: .leftHand)
             self.ensureDisplayLinkRunning()
+        }
+
+        hotkeyManager.onMuteToggle = { [weak self] in
+            guard let self else { return }
+            self.preferences.typingSoundsEnabled.toggle()
         }
 
         menuBar.onLeftClick = { [weak self] in
@@ -238,6 +261,34 @@ final class PetCoordinator: NSObject, ObservableObject {
                 self.applyMotionEnvironment()
             }
         }
+
+        micObserverTask = Task { [weak self] in
+            guard let self else { return }
+            for await micInUse in self.micMonitor.$isMicrophoneInUse.values {
+                self.syncPreferencesToSubsystems(micInUse: micInUse)
+            }
+        }
+    }
+
+    private func syncPreferencesToSubsystems(micInUse: Bool? = nil) {
+        menuBar.setShowWPMInMenuBar(preferences.showWPMInMenuBar)
+        stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
+        if sleepTimeoutSeconds != preferences.sleepTimeoutSeconds {
+            sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
+        }
+
+        let sprite = activeSpriteSelection
+        menuBar.setSpriteSelection(sprite)
+        for renderer in previewRenderers.values {
+            renderer.setSpriteSelection(sprite)
+        }
+
+        soundEngine.selectedPack = preferences.selectedSoundPack
+        soundEngine.volume = preferences.soundVolume
+        soundEngine.pitchVariationEnabled = preferences.pitchVariationEnabled
+        let activeMic = micInUse ?? micMonitor.isMicrophoneInUse
+        soundEngine.isMutedByMic = preferences.autoMuteWhenMicInUse && activeMic
+        soundEngine.isEnabled = preferences.typingSoundsEnabled
     }
 
     private func applyMotionEnvironment() {
@@ -257,6 +308,7 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     private func ensureDisplayLinkRunning() {
         inputMonitor.setSleeping(false)
+        soundEngine.isSleeping = false
         guard displayLink == nil else { return }
         if let link = menuBar.makeDisplayLink(target: self, selector: #selector(onDisplayFrame(_:))) {
             displayLink = link
@@ -271,6 +323,7 @@ final class PetCoordinator: NSObject, ObservableObject {
         displayLink = nil
         displayLinkActive = false
         inputMonitor.setSleeping(true)
+        soundEngine.isSleeping = true
         menuBar.enterNativeSleep(reduceMotion: effectiveReduceMotion)
         for renderer in previewRenderers.values {
             renderer.startNativeSleepAnimation(reduceMotion: effectiveReduceMotion)
