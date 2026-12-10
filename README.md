@@ -32,7 +32,7 @@ A tiny, 100% native Swift 6 menu bar pet for macOS 14+ that reacts to your typin
 
 ### Option 1: Homebrew Tap (Recommended — zero Gatekeeper prompts)
 ```bash
-brew install --cask 7Eshaan/tew/tew
+brew install --cask 7Eshaan/tap/tew
 ```
 
 ### Option 2: GitHub Releases (DMG)

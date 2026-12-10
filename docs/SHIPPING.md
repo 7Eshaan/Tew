@@ -20,12 +20,12 @@ This builds universal (`arm64` + `x86_64`) ad-hoc signed `build/Tew.app`, create
 1. Tag and create a release (`v0.1.0`) on `https://github.com/7Eshaan/Tew/releases`.
 2. Upload `build/Tew-0.1.0.zip` and `build/Tew-0.1.0.dmg`.
 
-### 3. Create Your Free Homebrew Tap Repo
-1. Create a public GitHub repo named `homebrew-tew` (`https://github.com/7Eshaan/homebrew-tew`).
-2. Put [packaging/homebrew/tew.rb](../packaging/homebrew/tew.rb) at `Casks/tew.rb` in that repo, replacing `sha256` with the SHA-256 of `Tew-0.1.0.zip`.
+### 3. Add the Cask to Your Homebrew Tap (`homebrew-tap`)
+1. Clone `https://github.com/7Eshaan/homebrew-tap`.
+2. Copy [packaging/homebrew/tew.rb](../packaging/homebrew/tew.rb) to `Casks/tew.rb` inside `homebrew-tap` (already set to the `Tew-0.1.0.zip` SHA-256), then commit and push.
 3. Users install with one command:
    ```bash
-   brew install --cask 7Eshaan/tew/tew
+   brew install --cask 7Eshaan/tap/tew
    ```
    *(And users without Homebrew can download the DMG from GitHub Releases and either click **System Settings → Privacy & Security → Open Anyway** or run `xattr -dr com.apple.quarantine /Applications/Tew.app`.)*
 
