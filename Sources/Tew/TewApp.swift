@@ -3,8 +3,9 @@ import SwiftUI
 
 @main
 @MainActor
-final class TewAppDelegate: NSObject, NSApplicationDelegate {
+final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var coordinator: PetCoordinator!
+    private var popover: NSPopover?
     private var previewWindow: NSWindow?
 
     static func main() {
@@ -17,8 +18,15 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         coordinator = PetCoordinator()
+        coordinator.onTogglePopoverRequested = { [weak self] in
+            self?.togglePopover()
+        }
         coordinator.onOpenPreviewRequested = { [weak self] in
+            self?.closePopover()
             self?.showPreviewWindow()
+        }
+        coordinator.onOpenSharePreviewRequested = { [weak self] in
+            self?.showSharePlaceholder()
         }
 
         let args = ProcessInfo.processInfo.arguments
@@ -30,13 +38,111 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        if !args.contains("--background") {
+        if args.contains("--preview") {
             showPreviewWindow()
+        } else if !args.contains("--background") {
+            // Briefly open the popover on launch so the user sees Tew right away
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.showPopover()
+            }
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.shutdown()
+    }
+
+    // MARK: - Popover
+
+    func togglePopover() {
+        if let pop = popover, pop.isShown {
+            closePopover()
+        } else {
+            showPopover()
+        }
+    }
+
+    func showPopover() {
+        guard let button = coordinator.menuBar.statusItem.button else { return }
+        if popover == nil {
+            let pop = NSPopover()
+            pop.behavior = .transient
+            pop.animates = true
+            pop.delegate = self
+
+            let view = PopoverView(
+                coordinator: coordinator,
+                inputMonitor: coordinator.inputMonitor,
+                onShareDay: { [weak self] in
+                    self?.showSharePlaceholder()
+                },
+                onOpenSettings: { [weak self] in
+                    self?.closePopover()
+                    self?.showPreviewWindow()
+                },
+                onQuit: {
+                    NSApp.terminate(nil)
+                }
+            )
+            pop.contentViewController = NSHostingController(rootView: view)
+            popover = pop
+        }
+
+        coordinator.isPopoverOpen = true
+        NSApp.activate(ignoringOtherApps: true)
+        popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+    }
+
+    func closePopover() {
+        popover?.performClose(nil)
+        coordinator.isPopoverOpen = false
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        coordinator.isPopoverOpen = false
+    }
+
+    // MARK: - Windows
+
+    func showPreviewWindow() {
+        if let win = previewWindow {
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let view = AnimationPreviewWindowView(
+            coordinator: coordinator,
+            inputMonitor: coordinator.inputMonitor
+        )
+        let hosting = NSHostingView(rootView: view)
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 660, height: 470),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Tew — Settings & Animation Tuning"
+        win.contentView = hosting
+        win.isReleasedWhenClosed = false
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        previewWindow = win
+    }
+
+    private func showSharePlaceholder() {
+        closePopover()
+        let alert = NSAlert()
+        alert.messageText = "Share My Day"
+        alert.informativeText = "One-click share card & GIF/video export will be added in Milestone 5."
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     private func runSmokeVerification() async {
-        // 1. Simulate typing at 130 WPM via slider for 2.0s and measure active CPU/memory
         coordinator.sleepTimeoutSeconds = 2.0
         coordinator.manualWPM = 130.0
         coordinator.useManualSlider = true
@@ -46,11 +152,9 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate {
         let typingMem = coordinator.liveMemoryMB
         let typingDisplayLink = coordinator.displayLinkActive
 
-        // 2. Stop slider and wait for winded + 2s sleep timeout -> verify displayLink pauses
         coordinator.useManualSlider = false
         try? await Task.sleep(for: .seconds(6.0))
 
-        // Measure actual CPU over 4 seconds while asleep (should be ~0.00% with 0 displayLink ticks)
         let sleepWallStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         var rusageStart = rusage_info_v4()
         _ = withUnsafeMutablePointer(to: &rusageStart) { ptr in
@@ -82,36 +186,5 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate {
             asleepMem
         ))
         fflush(stdout)
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        coordinator?.shutdown()
-    }
-
-    func showPreviewWindow() {
-        if let win = previewWindow {
-            win.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let view = AnimationPreviewWindowView(
-            coordinator: coordinator,
-            inputMonitor: coordinator.inputMonitor
-        )
-        let hosting = NSHostingView(rootView: view)
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 660, height: 470),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "Tew — Animation Preview & Feel Tuning"
-        win.contentView = hosting
-        win.isReleasedWhenClosed = false
-        win.center()
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        previewWindow = win
     }
 }

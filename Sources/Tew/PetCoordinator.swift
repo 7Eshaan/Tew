@@ -9,8 +9,28 @@ final class PetCoordinator: NSObject, ObservableObject {
     let inputMonitor = InputMonitorService()
     let menuBar = MenuBarPetController()
     let stateMachine: PetStateMachine
+    let statsEngine: TypingStatsEngine
 
     @Published var snapshot: PetRenderSnapshot
+    @Published var statsSnapshot: TypingStatsSnapshot
+    @Published var selectedSparklineWindow: TimeWindow = .oneHour {
+        didSet { refreshStatsSnapshot() }
+    }
+    @Published var preferences: TewPreferences {
+        didSet {
+            TewStorage.savePreferences(preferences)
+            menuBar.setShowWPMInMenuBar(preferences.showWPMInMenuBar)
+            stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
+            if sleepTimeoutSeconds != preferences.sleepTimeoutSeconds {
+                sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
+            }
+        }
+    }
+    @Published var isPopoverOpen: Bool = false {
+        didSet {
+            if isPopoverOpen { refreshStatsSnapshot() }
+        }
+    }
     @Published var useManualSlider: Bool = false {
         didSet {
             stateMachine.manualSliderWPM = useManualSlider ? manualWPM : nil
@@ -26,7 +46,12 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
     }
     @Published var sleepTimeoutSeconds: TimeInterval = 120.0 {
-        didSet { stateMachine.sleepTimeoutSeconds = sleepTimeoutSeconds }
+        didSet {
+            stateMachine.sleepTimeoutSeconds = sleepTimeoutSeconds
+            if preferences.sleepTimeoutSeconds != sleepTimeoutSeconds {
+                preferences.sleepTimeoutSeconds = sleepTimeoutSeconds
+            }
+        }
     }
     @Published var tuning: MotionTuning = .default {
         didSet { stateMachine.tuning = tuning }
@@ -53,6 +78,8 @@ final class PetCoordinator: NSObject, ObservableObject {
     private var lastCpuNs: UInt64 = 0
     private var lastWallNs: UInt64 = 0
     private var metricsCounter: Int = 0
+    private var statsDirty: Bool = false
+    private var lastStatsPersistTime: TimeInterval = 0
 
     var effectiveReduceMotion: Bool {
         overrideReduceMotion ?? systemReduceMotion
@@ -62,15 +89,28 @@ final class PetCoordinator: NSObject, ObservableObject {
         overrideLowPowerMode ?? systemLowPowerMode
     }
 
+    var onTogglePopoverRequested: (() -> Void)?
     var onOpenPreviewRequested: (() -> Void)?
+    var onOpenSharePreviewRequested: (() -> Void)?
 
     override init() {
         let now = ProcessInfo.processInfo.systemUptime
-        let sm = PetStateMachine(now: now, sleepTimeoutSeconds: 120.0)
+        let wallNow = Date().timeIntervalSince1970
+        let prefs = TewStorage.loadPreferences()
+        let persistedStats = TewStorage.loadStats()
+        let engine = TypingStatsEngine(persisted: persistedStats)
+        let sm = PetStateMachine(now: now, sleepTimeoutSeconds: prefs.sleepTimeoutSeconds)
+
+        self.preferences = prefs
+        self.sleepTimeoutSeconds = prefs.sleepTimeoutSeconds
+        self.statsEngine = engine
         self.stateMachine = sm
-        self.snapshot = sm.step(at: now)
+        let initialSnap = sm.step(at: now)
+        self.snapshot = initialSnap
+        self.statsSnapshot = engine.snapshot(now: wallNow, liveSmoothedWPM: initialSnap.liveWPM)
         super.init()
 
+        menuBar.setShowWPMInMenuBar(prefs.showWPMInMenuBar)
         applyMotionEnvironment()
         wireCallbacks()
         observeSystemSettings()
@@ -78,6 +118,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
 
     func shutdown() {
+        persistStatsIfDirty(force: true)
         displayLink?.invalidate()
         displayLink = nil
         displayLinkActive = false
@@ -141,6 +182,11 @@ final class PetCoordinator: NSObject, ObservableObject {
         inputMonitor.onKeyEvent = { [weak self] event in
             guard let self else { return }
             self.stateMachine.recordKeyEvent(event)
+            let newBest = self.statsEngine.record(category: event.category, at: Date().timeIntervalSince1970)
+            self.statsDirty = true
+            if newBest {
+                self.stateMachine.triggerNewPersonalBest(at: event.timestamp)
+            }
             self.ensureDisplayLinkRunning()
         }
 
@@ -152,7 +198,7 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
 
         menuBar.onLeftClick = { [weak self] in
-            self?.onOpenPreviewRequested?()
+            self?.onTogglePopoverRequested?()
         }
         menuBar.onOpenPreview = { [weak self] in
             self?.onOpenPreviewRequested?()
@@ -244,14 +290,34 @@ final class PetCoordinator: NSObject, ObservableObject {
         metricsCounter += 1
         if metricsCounter % 30 == 0 {
             sampleSelfProcessMetrics()
+            if isPopoverOpen {
+                refreshStatsSnapshot()
+            }
+            persistStatsIfDirty(force: false)
         }
 
-        if stateMachine.isFullyAsleep && previewRenderers.isEmpty {
-            pauseDisplayLinkForSleep()
-        } else if stateMachine.isFullyAsleep && !previewRenderers.isEmpty {
-            // Even with preview window open, drop to native CA sleep animation (0 timers!)
+        if stateMachine.isFullyAsleep {
+            persistStatsIfDirty(force: true)
             pauseDisplayLinkForSleep()
         }
+    }
+
+    func refreshStatsSnapshot() {
+        let wallNow = Date().timeIntervalSince1970
+        statsSnapshot = statsEngine.snapshot(
+            now: wallNow,
+            liveSmoothedWPM: snapshot.liveWPM,
+            selectedSparklineWindow: selectedSparklineWindow
+        )
+    }
+
+    private func persistStatsIfDirty(force: Bool) {
+        guard statsDirty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || (now - lastStatsPersistTime >= 15.0) else { return }
+        statsDirty = false
+        lastStatsPersistTime = now
+        TewStorage.saveStats(statsEngine.exportPersisted())
     }
 
     private func sampleSelfProcessMetrics() {

@@ -14,6 +14,10 @@ final class MenuBarPetController: NSResponder {
     var onSleepNow: (() -> Void)?
     var onQuit: (() -> Void)?
 
+    private let wpmTextLayer = CATextLayer()
+    private var showWPMInMenuBar: Bool = false
+    private var lastDisplayedWPMText: String = ""
+
     private var appearanceObservation: NSKeyValueObservation?
     private var trackingArea: NSTrackingArea?
     private var hoverStrokeCount: Int = 0
@@ -45,6 +49,34 @@ final class MenuBarPetController: NSResponder {
 
     func render(snapshot: PetRenderSnapshot) {
         renderer.render(snapshot: snapshot)
+        if showWPMInMenuBar {
+            let text: String
+            if snapshot.liveWPM >= 1.0 {
+                text = "\(Int(round(snapshot.liveWPM))) wpm"
+            } else {
+                text = "— wpm"
+            }
+            if text != lastDisplayedWPMText {
+                lastDisplayedWPMText = text
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                wpmTextLayer.string = text
+                CATransaction.commit()
+            }
+        }
+    }
+
+    func setShowWPMInMenuBar(_ enabled: Bool) {
+        guard showWPMInMenuBar != enabled else { return }
+        showWPMInMenuBar = enabled
+        statusItem.length = enabled ? 82 : 36
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wpmTextLayer.isHidden = !enabled
+        if !enabled {
+            lastDisplayedWPMText = ""
+        }
+        CATransaction.commit()
     }
 
     func enterNativeSleep(reduceMotion: Bool) {
@@ -67,12 +99,21 @@ final class MenuBarPetController: NSResponder {
 
         if let hostLayer = button.layer {
             hostLayer.addSublayer(renderer.rootLayer)
+            wpmTextLayer.contentsScale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            wpmTextLayer.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            wpmTextLayer.fontSize = 11
+            wpmTextLayer.alignmentMode = .left
+            wpmTextLayer.frame = CGRect(x: 34, y: 4, width: 46, height: 15)
+            wpmTextLayer.isHidden = true
+            hostLayer.addSublayer(wpmTextLayer)
         }
 
+        updateWPMTextColor(for: button.effectiveAppearance)
         renderer.applyAppearance(button.effectiveAppearance)
         appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] btn, _ in
             Task { @MainActor [weak self] in
                 self?.renderer.applyAppearance(btn.effectiveAppearance)
+                self?.updateWPMTextColor(for: btn.effectiveAppearance)
             }
         }
 
@@ -137,4 +178,14 @@ final class MenuBarPetController: NSResponder {
     @objc private func menuPet() { onPetGesture?() }
     @objc private func menuSleep() { onSleepNow?() }
     @objc private func menuQuit() { onQuit?() }
+
+    private func updateWPMTextColor(for appearance: NSAppearance) {
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wpmTextLayer.foregroundColor = isDark
+            ? NSColor.white.withAlphaComponent(0.9).cgColor
+            : NSColor.black.withAlphaComponent(0.85).cgColor
+        CATransaction.commit()
+    }
 }
