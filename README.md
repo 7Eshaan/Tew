@@ -28,8 +28,19 @@ A tiny, 100% native Swift 6 menu bar pet for macOS 14+ that reacts to your typin
 
 ---
 
-## Build & Run from Source
+## Install (Free)
 
+### Option 1: Homebrew Tap (Recommended — zero Gatekeeper prompts)
+```bash
+brew install --cask 7Eshaan/tew/tew
+```
+
+### Option 2: GitHub Releases (DMG)
+Download `Tew-0.1.0.dmg` from [Releases](https://github.com/7Eshaan/Tew/releases), drag `Tew.app` to `Applications`, and if macOS says it cannot verify the developer (since Tew is free & unnotarized), either:
+- Open **System Settings → Privacy & Security → Open Anyway**, or
+- Run `xattr -dr com.apple.quarantine /Applications/Tew.app`
+
+### Option 3: Build from Source
 ```bash
 chmod +x scripts/build-tew.sh
 ./scripts/build-tew.sh
@@ -41,4 +52,4 @@ Run unit tests (`TewCoreTests`):
 swift test
 ```
 
-See [docs/SHIPPING.md](docs/SHIPPING.md) for Developer ID signing, Hardened Runtime notarization, Sparkle EdDSA setup, and Homebrew Cask publishing.
+See [docs/SHIPPING.md](docs/SHIPPING.md) for the $0 release workflow (Homebrew Tap + GitHub Releases + Appcast) as well as optional Apple Developer ID notarization.

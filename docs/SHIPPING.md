@@ -1,67 +1,46 @@
-# Shipping & Release Guide (Apple Developer ID, Notarization, Sparkle & Homebrew)
+# Shipping Tew for Free ($0 — No Apple Developer Account Required)
 
-Steps that require your Apple Developer account and signing keys:
-
----
-
-## 1. Developer ID Application Certificate
-1. Sign in to [Apple Developer → Certificates](https://developer.apple.com/account/resources/certificates/list) with your paid Apple Developer account.
-2. Create a **Developer ID Application** certificate (using a Certificate Signing Request from **Keychain Access → Certificate Assistant → Request a Certificate from a Certificate Authority**).
-3. Download and double-click the `.cer` file to install it into your login keychain.
-4. Verify your signing identity name:
-   ```bash
-   security find-identity -v -p codesigning
-   ```
-   Copy the exact string, e.g. `Developer ID Application: Eshaan (TEAMID1234)`.
+You do **not** need the $99/year Apple Developer Program to launch Tew as a free open-source download on X, GitHub Releases, and Homebrew.
 
 ---
 
-## 2. Store Apple Notary Credentials in Keychain
-1. Create an **App-Specific Password** at [appleid.apple.com](https://appleid.apple.com) → Sign-In and Security → App-Specific Passwords.
-2. Save it in your macOS keychain for `notarytool`:
-   ```bash
-   xcrun notarytool store-credentials "TewNotary" \
-     --apple-id "you@example.com" \
-     --team-id "TEAMID1234" \
-     --password "xxxx-xxxx-xxxx-xxxx"
-   ```
+## Option A: $0 Free Release (Homebrew Tap + GitHub Releases) — Recommended
 
----
+### Why Homebrew Tap?
+On macOS 15+ (Sequoia and newer), browser-downloaded apps without paid Apple notarization are blocked by Gatekeeper quarantine (`com.apple.quarantine`). Installing via your own **Homebrew Tap** avoids browser quarantine so strangers can install and launch Tew in one command with zero Gatekeeper prompts.
 
-## 3. Generate Sparkle EdDSA Update Keys
-1. Download the latest [Sparkle 2 release](https://github.com/sparkle-project/Sparkle/releases) (or link Sparkle 2 via SwiftPM in Xcode).
-2. Generate your EdDSA signing key pair (private key stays in your macOS keychain; never commit it):
-   ```bash
-   ./bin/generate_keys
-   ```
-3. Copy the printed public key string into `SPARKLE_PUBLIC_ED_KEY` when building releases (and into `Info.plist`'s `SUPublicEDKey`).
-
----
-
-## 4. Build, Sign (Hardened Runtime), Notarize, and Staple DMG
-Run the release script:
+### 1. Build the Universal Release Artifacts (Free)
 ```bash
-chmod +x scripts/release-dmg.sh
-DEVELOPER_ID_IDENTITY="Developer ID Application: Your Name (TEAMID1234)" \
-NOTARY_PROFILE="TewNotary" \
-SPARKLE_PUBLIC_ED_KEY="YOUR_PUBLIC_EDDSA_KEY" \
-VERSION="0.1.0" \
-./scripts/release-dmg.sh
+chmod +x scripts/package-free-release.sh
+VERSION="0.1.0" ./scripts/package-free-release.sh
 ```
-This script:
-- Builds universal (`arm64` + `x86_64`) `Tew` and `TewHook`
-- Codesigns `TewHook` and `Tew.app` inside-out with `--options runtime --timestamp` and [packaging/Tew.entitlements](../packaging/Tew.entitlements)
-- Packages `build/Tew-0.1.0.dmg` and signs the DMG
-- Submits to Apple Notary Service (`xcrun notarytool submit --wait`), staples the ticket (`xcrun stapler staple`), and verifies Gatekeeper (`spctl --assess`)
-- Prints the SHA-256 hash for Homebrew.
+This builds universal (`arm64` + `x86_64`) ad-hoc signed `build/Tew.app`, creates `build/Tew-0.1.0.dmg` and `build/Tew-0.1.0.zip`, and prints their SHA-256 hashes.
+
+### 2. Publish on GitHub Releases (Free)
+1. Tag and create a release (`v0.1.0`) on `https://github.com/7Eshaan/Tew/releases`.
+2. Upload `build/Tew-0.1.0.zip` and `build/Tew-0.1.0.dmg`.
+
+### 3. Create Your Free Homebrew Tap Repo
+1. Create a public GitHub repo named `homebrew-tew` (`https://github.com/7Eshaan/homebrew-tew`).
+2. Put [packaging/homebrew/tew.rb](../packaging/homebrew/tew.rb) at `Casks/tew.rb` in that repo, replacing `sha256` with the SHA-256 of `Tew-0.1.0.zip`.
+3. Users install with one command:
+   ```bash
+   brew install --cask 7Eshaan/tew/tew
+   ```
+   *(And users without Homebrew can download the DMG from GitHub Releases and either click **System Settings → Privacy & Security → Open Anyway** or run `xattr -dr com.apple.quarantine /Applications/Tew.app`.)*
+
+### 4. Free Sparkle / Appcast Updates
+- Sparkle's EdDSA update signing (`generate_keys` + `sign_update`) is **100% free** and uses no Apple account.
+- Update [appcast.xml](../appcast.xml) with the new version and push to `main`.
+
+### Trade-offs to Know About $0 Ad-Hoc Signing
+1. **Input Monitoring across updates:** With ad-hoc signing (`codesign --sign -`), macOS identifies the app by its binary hash. Tew's **permission-free mode** works seamlessly across updates with zero prompts; if a user enabled optional **Input Monitoring** for exact WPM/paws, macOS will ask them to re-toggle it after an update.
+2. **Launch at Login:** Because `SMAppService.mainApp` rejects ad-hoc signatures, Tew automatically falls back to a standard `~/Library/LaunchAgents/com.tew.app.plist` so Launch at Login still works for free.
 
 ---
 
-## 5. Sign Update Archive & Publish Release
-1. Sign the notarized DMG with Sparkle's EdDSA tool:
-   ```bash
-   ./bin/sign_update build/Tew-0.1.0.dmg
-   ```
-2. Update [appcast.xml](../appcast.xml) with the `sparkle:edSignature`, byte `length`, `CFBundleVersion`, and release URL, then commit and push `appcast.xml`.
-3. Upload `build/Tew-0.1.0.dmg` to a GitHub Release tagged `v0.1.0`.
-4. Update `sha256` and `version` in [packaging/homebrew/tew.rb](../packaging/homebrew/tew.rb) (either in your `homebrew-tew` tap repo or submitted to `homebrew-cask`).
+## Option B: Optional Paid Upgrade ($99/yr Apple Developer ID + Notarization)
+
+If Tew takes off and you later enroll in the Apple Developer Program ($99/year), zero code changes are needed:
+1. Install your **Developer ID Application** certificate and store notary credentials (`xcrun notarytool store-credentials "TewNotary" ...`).
+2. Run [scripts/release-dmg.sh](../scripts/release-dmg.sh) with `DEVELOPER_ID_IDENTITY` and `NOTARY_PROFILE` set to produce a notarized, stapled DMG that passes Gatekeeper out of the box from Safari/Chrome.
