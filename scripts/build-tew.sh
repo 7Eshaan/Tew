@@ -23,18 +23,37 @@ swift build --disable-sandbox --package-path "$ROOT_DIR" -c release \
 
 TMPDIR=/tmp SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH=/tmp/clang-mc \
 swift build --disable-sandbox --package-path "$ROOT_DIR" -c release \
+  --triple arm64-apple-macosx14.0 \
+  --scratch-path "$ROOT_DIR/.build-arm64" \
+  --product TewHook \
+  -Xswiftc -sdk -Xswiftc "$SDK_PATH" \
+  -Xswiftc -module-cache-path -Xswiftc /tmp/swift-mc
+
+TMPDIR=/tmp SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH=/tmp/clang-mc \
+swift build --disable-sandbox --package-path "$ROOT_DIR" -c release \
   --triple x86_64-apple-macosx14.0 \
   --scratch-path "$ROOT_DIR/.build-x86_64" \
   --product Tew \
   -Xswiftc -sdk -Xswiftc "$SDK_PATH" \
   -Xswiftc -module-cache-path -Xswiftc /tmp/swift-mc
 
+TMPDIR=/tmp SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH=/tmp/clang-mc \
+swift build --disable-sandbox --package-path "$ROOT_DIR" -c release \
+  --triple x86_64-apple-macosx14.0 \
+  --scratch-path "$ROOT_DIR/.build-x86_64" \
+  --product TewHook \
+  -Xswiftc -sdk -Xswiftc "$SDK_PATH" \
+  -Xswiftc -module-cache-path -Xswiftc /tmp/swift-mc
+
 ARM_BIN="$ROOT_DIR/.build-arm64/release/Tew"
 X86_BIN="$ROOT_DIR/.build-x86_64/release/Tew"
+ARM_HOOK="$ROOT_DIR/.build-arm64/release/TewHook"
+X86_HOOK="$ROOT_DIR/.build-x86_64/release/TewHook"
 
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR"
 lipo -create "$ARM_BIN" "$X86_BIN" -output "$MACOS_DIR/Tew"
+lipo -create "$ARM_HOOK" "$X86_HOOK" -output "$MACOS_DIR/TewHook"
 
 cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,6 +86,8 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 </plist>
 EOF
 
+codesign --force --sign - "$MACOS_DIR/TewHook"
 codesign --force --sign - "$APP_DIR"
 lipo -info "$MACOS_DIR/Tew"
+lipo -info "$MACOS_DIR/TewHook"
 echo "Built universal signed app: $APP_DIR"

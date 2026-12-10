@@ -14,9 +14,13 @@ final class PetCoordinator: NSObject, ObservableObject {
     let micMonitor = MicActivityMonitor()
     let hotkeyManager = GlobalHotkeyManager()
     let spriteManager = SpritePackManager()
+    let agentSocket = AgentSocketServer()
+    let agentTracker: AgentSessionTracker
 
     @Published var snapshot: PetRenderSnapshot
     @Published var statsSnapshot: TypingStatsSnapshot
+    @Published var agentSnapshot: AgentActivitySnapshot
+    @Published var installedAgentHooks: Set<AgentProvider> = []
     @Published var selectedSparklineWindow: TimeWindow = .oneHour {
         didSet { refreshStatsSnapshot() }
     }
@@ -81,6 +85,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     private var metricsCounter: Int = 0
     private var statsDirty: Bool = false
     private var lastStatsPersistTime: TimeInterval = 0
+    private var agentSweepTimer: Timer?
 
     var effectiveReduceMotion: Bool {
         overrideReduceMotion ?? systemReduceMotion
@@ -99,18 +104,23 @@ final class PetCoordinator: NSObject, ObservableObject {
         let wallNow = Date().timeIntervalSince1970
         let prefs = TewStorage.loadPreferences()
         let persistedStats = TewStorage.loadStats()
+        let persistedAgent = TewStorage.loadAgentDailySeconds()
         let engine = TypingStatsEngine(persisted: persistedStats)
+        let aTracker = AgentSessionTracker(persistedDailySeconds: persistedAgent)
         let sm = PetStateMachine(now: now, sleepTimeoutSeconds: prefs.sleepTimeoutSeconds)
 
         self.preferences = prefs
         self.sleepTimeoutSeconds = prefs.sleepTimeoutSeconds
         self.statsEngine = engine
+        self.agentTracker = aTracker
         self.stateMachine = sm
         let initialSnap = sm.step(at: now)
         self.snapshot = initialSnap
         self.statsSnapshot = engine.snapshot(now: wallNow, liveSmoothedWPM: initialSnap.liveWPM)
+        self.agentSnapshot = aTracker.snapshot(at: wallNow)
         super.init()
 
+        refreshInstalledAgentHooks()
         syncPreferencesToSubsystems()
         applyMotionEnvironment()
         wireCallbacks()
@@ -120,6 +130,10 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     func shutdown() {
         persistStatsIfDirty(force: true)
+        TewStorage.saveAgentDailySeconds(agentTracker.exportDailySeconds())
+        agentSweepTimer?.invalidate()
+        agentSweepTimer = nil
+        agentSocket.stop()
         micObserverTask?.cancel()
         hotkeyManager.shutdown()
         micMonitor.shutdown()
@@ -220,6 +234,10 @@ final class PetCoordinator: NSObject, ObservableObject {
             self.preferences.typingSoundsEnabled.toggle()
         }
 
+        agentSocket.onPacket = { [weak self] packet in
+            self?.handleAgentPacket(packet)
+        }
+
         menuBar.onLeftClick = { [weak self] in
             self?.onTogglePopoverRequested?()
         }
@@ -289,6 +307,97 @@ final class PetCoordinator: NSObject, ObservableObject {
         let activeMic = micInUse ?? micMonitor.isMicrophoneInUse
         soundEngine.isMutedByMic = preferences.autoMuteWhenMicInUse && activeMic
         soundEngine.isEnabled = preferences.typingSoundsEnabled
+
+        if preferences.agentTrackingEnabled {
+            agentSocket.start()
+        } else {
+            agentSocket.stop()
+            agentSweepTimer?.invalidate()
+            agentSweepTimer = nil
+            agentTracker.clearAll(at: Date().timeIntervalSince1970)
+            stateMachine.agentState = .idle
+            refreshAgentSnapshot()
+        }
+    }
+
+    func refreshInstalledAgentHooks() {
+        var set: Set<AgentProvider> = []
+        for p in AgentProvider.allCases {
+            if HookConfigMerger.isInstalled(for: p) {
+                set.insert(p)
+            }
+        }
+        installedAgentHooks = set
+    }
+
+    func resolvedHookExecutablePath() -> String {
+        let installed = TewStorage.installedHookHelperURL()
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/TewHook")
+        if FileManager.default.isExecutableFile(atPath: bundled.path) {
+            try? FileManager.default.removeItem(at: installed)
+            try? FileManager.default.copyItem(at: bundled, to: installed)
+            return installed.path
+        }
+        if FileManager.default.isExecutableFile(atPath: installed.path) {
+            return installed.path
+        }
+        return bundled.path
+    }
+
+    func simulateAgentState(_ state: AgentLifecycleState) {
+        if !preferences.agentTrackingEnabled {
+            preferences.agentTrackingEnabled = true
+        }
+        let packet = AgentHookPacket(
+            provider: .claudeCode,
+            state: state,
+            sessionKey: "preview-session",
+            pid: -1,
+            timestamp: Date().timeIntervalSince1970
+        )
+        handleAgentPacket(packet)
+    }
+
+    private func handleAgentPacket(_ packet: AgentHookPacket) {
+        guard preferences.agentTrackingEnabled else { return }
+        agentTracker.handle(packet)
+        refreshAgentSnapshot()
+        ensureAgentSweepTimerIfNeeded()
+        ensureDisplayLinkRunning()
+    }
+
+    func refreshAgentSnapshot() {
+        let wallNow = Date().timeIntervalSince1970
+        let snap = agentTracker.snapshot(at: wallNow)
+        agentSnapshot = snap
+        stateMachine.agentState = preferences.agentTrackingEnabled ? snap.overallState : .idle
+    }
+
+    private func ensureAgentSweepTimerIfNeeded() {
+        if agentSnapshot.activeSessions.isEmpty {
+            agentSweepTimer?.invalidate()
+            agentSweepTimer = nil
+            return
+        }
+        guard agentSweepTimer == nil else { return }
+        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wallNow = Date().timeIntervalSince1970
+                self.agentTracker.pruneDeadSessions(isPIDAlive: { pid in
+                    kill(pid, 0) == 0
+                }, now: wallNow)
+                self.refreshAgentSnapshot()
+                if self.agentSnapshot.activeSessions.isEmpty {
+                    self.agentSweepTimer?.invalidate()
+                    self.agentSweepTimer = nil
+                    TewStorage.saveAgentDailySeconds(self.agentTracker.exportDailySeconds())
+                }
+            }
+        }
+        t.tolerance = 0.5
+        RunLoop.main.add(t, forMode: .common)
+        agentSweepTimer = t
     }
 
     private func applyMotionEnvironment() {
@@ -345,6 +454,9 @@ final class PetCoordinator: NSObject, ObservableObject {
             sampleSelfProcessMetrics()
             if isPopoverOpen {
                 refreshStatsSnapshot()
+                if preferences.agentTrackingEnabled {
+                    refreshAgentSnapshot()
+                }
             }
             persistStatsIfDirty(force: false)
         }

@@ -82,6 +82,16 @@ public enum TewStorage {
         return dir
     }
 
+    public static func hookBackupsDirectory() -> URL {
+        let dir = appSupportDirectory().appendingPathComponent("Backups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    public static func installedHookHelperURL() -> URL {
+        appSupportDirectory().appendingPathComponent("tew-hook")
+    }
+
     public static func loadStats(from directory: URL? = nil) -> PersistedTypingStats {
         let url = (directory ?? appSupportDirectory()).appendingPathComponent("stats.json")
         guard let data = try? Data(contentsOf: url),
@@ -94,6 +104,21 @@ public enum TewStorage {
     public static func saveStats(_ stats: PersistedTypingStats, to directory: URL? = nil) {
         let url = (directory ?? appSupportDirectory()).appendingPathComponent("stats.json")
         guard let data = try? JSONEncoder().encode(stats) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    public static func loadAgentDailySeconds(from directory: URL? = nil) -> [String: TimeInterval] {
+        let url = (directory ?? appSupportDirectory()).appendingPathComponent("agent_stats.json")
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: TimeInterval].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    public static func saveAgentDailySeconds(_ daily: [String: TimeInterval], to directory: URL? = nil) {
+        let url = (directory ?? appSupportDirectory()).appendingPathComponent("agent_stats.json")
+        guard let data = try? JSONEncoder().encode(daily) else { return }
         try? data.write(to: url, options: .atomic)
     }
 

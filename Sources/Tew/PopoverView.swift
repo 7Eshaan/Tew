@@ -218,20 +218,50 @@ struct PopoverView: View {
     // MARK: - AI Agent Card (only when enabled)
 
     private var agentStatusCard: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(width: 22)
+        let agentSnap = coordinator.agentSnapshot
+        let now = Date().timeIntervalSince1970
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text("AI Coding Agents")
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(agentDotColor(agentSnap.overallState))
+                    .frame(width: 8, height: 8)
+
+                Text("AI Agents · \(agentSnap.overallState.displayName)")
                     .font(.caption.weight(.semibold))
-                Text("Idle · Hook integrations arrive in Milestone 4")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if agentSnap.totalAgentSecondsToday >= 1.0 {
+                    Text("\(formatDuration(agentSnap.totalAgentSecondsToday)) today")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else if coordinator.installedAgentHooks.isEmpty {
+                    Button("Set up hooks…", action: onOpenSettings)
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                } else {
+                    Text("Ready")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
             }
-            Spacer()
+
+            if !agentSnap.activeSessions.isEmpty {
+                ForEach(agentSnap.activeSessions.prefix(2)) { session in
+                    HStack(spacing: 6) {
+                        Text(session.provider.displayName)
+                            .font(.caption2.weight(.medium))
+                        Text("· \(session.state.displayName)")
+                            .font(.caption2)
+                            .foregroundStyle(session.state == .needsYou ? .orange : .secondary)
+                        Spacer()
+                        Text(formatDuration(session.elapsedSeconds(at: now)))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -243,6 +273,24 @@ struct PopoverView: View {
                         .strokeBorder(.quaternary, lineWidth: 1)
                 )
         )
+    }
+
+    private func agentDotColor(_ state: AgentLifecycleState) -> Color {
+        switch state {
+        case .working: .blue
+        case .needsYou: .orange
+        case .done: .green
+        case .idle: .secondary.opacity(0.6)
+        }
+    }
+
+    private func formatDuration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%dh %02dm", h, m) }
+        return String(format: "%02d:%02d", m, s)
     }
 
     // MARK: - Toggles
@@ -298,7 +346,9 @@ struct PopoverView: View {
         case .frenzy: .red
         case .winded: .purple
         case .petted: .pink
-        case .newPersonalBest: .yellow
+        case .newPersonalBest, .agentDone: .yellow
+        case .agentWorking: .blue
+        case .agentNeedsYou: .orange
         }
     }
 }

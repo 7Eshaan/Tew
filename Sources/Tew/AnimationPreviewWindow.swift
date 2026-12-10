@@ -293,7 +293,9 @@ private struct StatePill: View {
         case .frenzy: .red
         case .winded: .purple
         case .petted: .pink
-        case .newPersonalBest: .yellow
+        case .newPersonalBest, .agentDone: .yellow
+        case .agentWorking: .blue
+        case .agentNeedsYou: .orange
         }
     }
 }

@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .library(name: "TewCore", targets: ["TewCore"]),
         .executable(name: "Tew", targets: ["Tew"]),
+        .executable(name: "TewHook", targets: ["TewHook"]),
         .executable(name: "TewSpike", targets: ["TewSpike"])
     ],
     targets: [
@@ -29,6 +30,11 @@ let package = Package(
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("SwiftUI")
             ]
+        ),
+        .executableTarget(
+            name: "TewHook",
+            dependencies: ["TewCore"],
+            path: "Sources/TewHook"
         ),
         .executableTarget(
             name: "TewSpike",

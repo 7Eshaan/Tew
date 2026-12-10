@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 enum SettingsTab: String, CaseIterable, Identifiable {
     case customization = "Pet & Sprites"
     case sounds = "Sounds"
+    case agents = "AI Agents"
     case motion = "Motion & Preview"
 
     var id: String { rawValue }
@@ -21,6 +22,10 @@ struct SettingsWindowView: View {
     @State private var selectedTab: SettingsTab = .customization
     @State private var isDropTargeted: Bool = false
     @State private var soundImportError: String?
+    @State private var pendingHookChange: HookConfigFileChange?
+    @State private var pendingIsRemoval: Bool = false
+    @State private var hookStatusMessage: String?
+    @State private var hookErrorMessage: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,6 +46,8 @@ struct SettingsWindowView: View {
                 customizationTab
             case .sounds:
                 soundsTab
+            case .agents:
+                agentsTab
             case .motion:
                 AnimationPreviewWindowView(coordinator: coordinator, inputMonitor: inputMonitor)
             }
@@ -305,6 +312,182 @@ struct SettingsWindowView: View {
             Spacer(minLength: 0)
         }
         .padding(16)
+    }
+
+    // MARK: - Tab 3: AI Agents
+
+    private var agentsTab: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Toggle("Enable AI Agent Tracking", isOn: $coordinator.preferences.agentTrackingEnabled)
+                    .toggleStyle(.switch)
+                    .font(.headline)
+                Spacer()
+                Text("Official lifecycle hooks · Never reads prompts or code")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            GroupBox("Supported Tools (Backup + Safe Non-Blocking Merge)") {
+                VStack(spacing: 10) {
+                    ForEach(AgentProvider.allCases) { provider in
+                        let installed = coordinator.installedAgentHooks.contains(provider)
+                        let configURL = HookConfigMerger.defaultConfigURL(for: provider)
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(provider.displayName)
+                                        .font(.callout.weight(.semibold))
+                                    Text(installed ? "Installed" : "Not Installed")
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(installed ? Color.green.opacity(0.16) : Color.secondary.opacity(0.15)))
+                                        .foregroundStyle(installed ? .green : .secondary)
+                                }
+                                Text(configURL.path)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { installed },
+                                set: { wantInstall in
+                                    if wantInstall {
+                                        prepareHookChange(for: provider, remove: false)
+                                    } else {
+                                        // Remove cleanly when toggled off (with backup)
+                                        do {
+                                            let removal = try HookConfigMerger.previewRemove(for: provider)
+                                            let backup = try HookConfigMerger.applyChange(removal, backupDirectory: TewStorage.hookBackupsDirectory())
+                                            pendingHookChange = nil
+                                            coordinator.refreshInstalledAgentHooks()
+                                            hookStatusMessage = "Removed Tew hooks from \(removal.targetURL.lastPathComponent)" + (backup.map { " (backup: \($0.lastPathComponent))" } ?? "")
+                                        } catch {
+                                            hookErrorMessage = error.localizedDescription
+                                        }
+                                    }
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                .padding(6)
+            }
+
+            if let change = pendingHookChange {
+                GroupBox(pendingIsRemoval ? "Confirm Hook Removal (\(change.provider.displayName))" : "Confirm Exact File Changes (\(change.provider.displayName))") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(change.summary)
+                            .font(.caption)
+                        if change.existedBefore && !pendingIsRemoval {
+                            Text("Backup will be saved to: \(TewStorage.hookBackupsDirectory().path)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Before").font(.caption2.bold()).foregroundStyle(.secondary)
+                                ScrollView {
+                                    Text(change.originalContent)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .frame(height: 110)
+                                .padding(6)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("After").font(.caption2.bold()).foregroundStyle(.secondary)
+                                ScrollView {
+                                    Text(change.proposedContent)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .frame(height: 110)
+                                .padding(6)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                            }
+                        }
+
+                        HStack {
+                            Button(pendingIsRemoval ? "Remove Hooks" : "Backup & Install") {
+                                applyPendingHookChange(change)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+
+                            Button("Cancel") {
+                                pendingHookChange = nil
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(6)
+                }
+            } else {
+                GroupBox("Preview Agent States") {
+                    HStack(spacing: 8) {
+                        Button("Working (Laptop)") { coordinator.simulateAgentState(.working) }
+                        Button("Needs You (Wave + Dot)") { coordinator.simulateAgentState(.needsYou) }
+                        Button("Done (Celebrate)") { coordinator.simulateAgentState(.done) }
+                        Button("Idle") { coordinator.simulateAgentState(.idle) }
+                    }
+                    .controlSize(.small)
+                    .padding(6)
+                }
+            }
+
+            if let msg = hookStatusMessage {
+                Text(msg).font(.caption).foregroundStyle(.green)
+            }
+            if let err = hookErrorMessage {
+                Text(err).font(.caption).foregroundStyle(.red)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+    }
+
+    private func prepareHookChange(for provider: AgentProvider, remove: Bool) {
+        hookErrorMessage = nil
+        hookStatusMessage = nil
+        do {
+            if remove {
+                pendingHookChange = try HookConfigMerger.previewRemove(for: provider)
+                pendingIsRemoval = true
+            } else {
+                let helperPath = coordinator.resolvedHookExecutablePath()
+                pendingHookChange = try HookConfigMerger.previewInstall(for: provider, hookExecutablePath: helperPath)
+                pendingIsRemoval = false
+            }
+        } catch {
+            hookErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func applyPendingHookChange(_ change: HookConfigFileChange) {
+        hookErrorMessage = nil
+        do {
+            let backup = try HookConfigMerger.applyChange(change, backupDirectory: TewStorage.hookBackupsDirectory())
+            pendingHookChange = nil
+            coordinator.refreshInstalledAgentHooks()
+            if !pendingIsRemoval && !coordinator.preferences.agentTrackingEnabled {
+                coordinator.preferences.agentTrackingEnabled = true
+            }
+            if let backup {
+                hookStatusMessage = "Updated \(change.targetURL.lastPathComponent) (backup: \(backup.lastPathComponent))."
+            } else {
+                hookStatusMessage = "Updated \(change.targetURL.lastPathComponent)."
+            }
+        } catch {
+            hookErrorMessage = error.localizedDescription
+        }
     }
 
     // MARK: - Import Helpers

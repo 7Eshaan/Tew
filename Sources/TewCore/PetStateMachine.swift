@@ -10,6 +10,9 @@ public enum PetState: String, Sendable, CaseIterable {
     case winded
     case petted
     case newPersonalBest
+    case agentWorking
+    case agentNeedsYou
+    case agentDone
 
     public var displayName: String {
         switch self {
@@ -22,6 +25,9 @@ public enum PetState: String, Sendable, CaseIterable {
         case .winded: "Winded Cool-Down"
         case .petted: "Petted"
         case .newPersonalBest: "New Personal Best"
+        case .agentWorking: "Agent Working"
+        case .agentNeedsYou: "Needs You"
+        case .agentDone: "Agent Done"
         }
     }
 }
@@ -56,7 +62,10 @@ public struct PetRenderSnapshot: Sendable, Equatable {
     public var pawBlurAmount: Double      // 0 ... 1 in frenzy
     public var sweatAmount: Double        // 0 ... 1 in frenzy / winded
     public var sparkPhase: Double         // 0 ... 1+ in frenzy / PB
-    public var celebrationAmount: Double  // 0 ... 1 in newPersonalBest
+    public var celebrationAmount: Double  // 0 ... 1 in newPersonalBest / agentDone
+    public var agentLaptopAmount: Double  // 0 ... 1 in agentWorking
+    public var agentWaveAmount: Double    // 0 ... 1 in agentNeedsYou
+    public var amberDotAmount: Double     // 0 ... 1 in agentNeedsYou
 }
 
 /// Drives pet states, continuous typing rate reaction, sleep/wake lifecycle, and secondary motion.
@@ -68,6 +77,22 @@ public final class PetStateMachine: @unchecked Sendable {
 
     /// When non-nil, overrides live keyboard rate for the Animation Preview Window slider.
     public var manualSliderWPM: Double? = nil
+
+    /// Current aggregate AI agent lifecycle state (only active when agent tracking is enabled).
+    public var agentState: AgentLifecycleState = .idle {
+        didSet {
+            if agentState == .done && oldValue != .done {
+                let now = lastStepTime
+                if state == .sleeping { wakeUp(at: now, withInitialTap: nil) }
+                timedOverlayKind = .agentDone
+                timedOverlayUntil = now + 2.0
+                transition(to: .agentDone, at: now)
+                motion.triggerAnticipationDip(tuning: tuning, reduceMotion: reduceMotion)
+            } else if (agentState == .working || agentState == .needsYou) && state == .sleeping {
+                wakeUp(at: lastStepTime, withInitialTap: nil)
+            }
+        }
+    }
 
     public private(set) var state: PetState = .idle
     public private(set) var rateTracker = TypingRateTracker()
@@ -94,6 +119,10 @@ public final class PetStateMachine: @unchecked Sendable {
     private var celebrationBlend: Double = 0.0
     private var pawBlurBlend: Double = 0.0
     private var sweatBlend: Double = 0.0
+    private var agentLaptopBlend: Double = 0.0
+    private var agentWaveBlend: Double = 0.0
+    private var laptopTapAccumulator: Double = 0.0
+    private var laptopTapLeft: Bool = true
 
     // Idle micro-behaviors
     private var nextIdleActionAt: TimeInterval
@@ -115,7 +144,7 @@ public final class PetStateMachine: @unchecked Sendable {
 
     /// True when the pet is fully settled in `.sleeping` and app timers/displayLink can pause.
     public var isFullyAsleep: Bool {
-        state == .sleeping && sleepBlend > 0.99 && manualSliderWPM == nil
+        state == .sleeping && sleepBlend > 0.99 && manualSliderWPM == nil && agentState == .idle
     }
 
     public func recordKeyEvent(_ event: ReducedKeyEvent) {
@@ -245,7 +274,7 @@ public final class PetStateMachine: @unchecked Sendable {
             let elapsed = now - stateEnteredAt
             if overlay == .waking && elapsed > 0.13 && elapsed < 0.13 + dt * 1.5 {
                 motion.triggerStretchHop(tuning: tuning, reduceMotion: reduceMotion)
-            } else if overlay == .newPersonalBest && elapsed > 0.11 && elapsed < 0.11 + dt * 1.5 {
+            } else if (overlay == .newPersonalBest || overlay == .agentDone) && elapsed > 0.11 && elapsed < 0.11 + dt * 1.5 {
                 motion.triggerStretchHop(tuning: tuning, reduceMotion: reduceMotion)
             }
         } else {
@@ -265,12 +294,25 @@ public final class PetStateMachine: @unchecked Sendable {
             } else if effectiveCPS > 0.15 { // > ~2 WPM
                 if state != .tappingSlow { transition(to: .tappingSlow, at: now) }
             } else {
-                // Typing stopped or near 0
+                // Typing stopped or near 0 — check AI agent state before idle/sleep
                 if reachedFrenzyRecently && now < frenzyPeakUntil + 2.6 {
                     reachedFrenzyRecently = false
                     timedOverlayKind = .winded
                     timedOverlayUntil = now + 2.6
                     transition(to: .winded, at: now)
+                } else if agentState == .needsYou {
+                    lastActivityTime = now
+                    if state != .agentNeedsYou { transition(to: .agentNeedsYou, at: now) }
+                } else if agentState == .working {
+                    lastActivityTime = now
+                    if state != .agentWorking { transition(to: .agentWorking, at: now) }
+                    // Gentle rhythmic tapping on the tiny laptop
+                    laptopTapAccumulator += dt * 3.8
+                    while laptopTapAccumulator >= 1.0 {
+                        laptopTapAccumulator -= 1.0
+                        laptopTapLeft.toggle()
+                        motion.triggerPawTap(isLeft: laptopTapLeft, intensity: 0.35, tuning: tuning, reduceMotion: reduceMotion)
+                    }
                 } else if now - lastActivityTime >= sleepTimeoutSeconds && manualSliderWPM == nil {
                     if state != .sleeping { transition(to: .sleeping, at: now) }
                 } else {
@@ -286,9 +328,11 @@ public final class PetStateMachine: @unchecked Sendable {
         sleepBlend += ((state == .sleeping ? 1.0 : 0.0) - sleepBlend) * blendSlow
         happyBlend += ((state == .petted ? 1.0 : 0.0) - happyBlend) * blendFast
         windedBlend += ((state == .winded ? 1.0 : 0.0) - windedBlend) * blendFast
-        celebrationBlend += ((state == .newPersonalBest ? 1.0 : 0.0) - celebrationBlend) * blendFast
+        celebrationBlend += (((state == .newPersonalBest || state == .agentDone) ? 1.0 : 0.0) - celebrationBlend) * blendFast
         pawBlurBlend += ((state == .frenzy ? 1.0 : 0.0) - pawBlurBlend) * blendFast
         sweatBlend += (((state == .frenzy || state == .winded) ? 1.0 : 0.0) - sweatBlend) * blendFast
+        agentLaptopBlend += ((state == .agentWorking ? 1.0 : 0.0) - agentLaptopBlend) * blendFast
+        agentWaveBlend += ((agentState == .needsYou && state != .sleeping ? 1.0 : 0.0) - agentWaveBlend) * blendFast
 
         // 4. Idle micro-animations (blink, glance, yawn)
         updateIdleMicroActions(at: now, dt: dt)
@@ -340,10 +384,20 @@ public final class PetStateMachine: @unchecked Sendable {
             targetScaleY = 0.94 + purr
             targetLean = reduceMotion ? 0.0 : sin(continuousPhase * 4.5) * 0.14
             targetTuft = reduceMotion ? 0.0 : sin(continuousPhase * 4.5 - 0.4) * 0.18
-        case .newPersonalBest:
+        case .newPersonalBest, .agentDone:
             let p = min(1.0, (now - stateEnteredAt) / 1.85)
             targetScaleY = p < 0.15 ? 0.84 : (1.0 + sin(p * .pi * 3.0) * 0.09)
             targetOffsetY = p < 0.15 ? -0.06 : max(0.0, sin(p * .pi * 2.5)) * 0.18
+        case .agentWorking:
+            targetScaleY = 0.97 + (reduceMotion ? 0.0 : sin(continuousPhase * 5.0) * 0.015)
+            targetLean = 0.08
+            targetTuft = reduceMotion ? 0.0 : sin(continuousPhase * 4.0) * 0.07
+        case .agentNeedsYou:
+            let bob = reduceMotion ? 0.0 : abs(sin(continuousPhase * 4.5)) * 0.06
+            targetScaleY = 1.0 + bob * 0.5
+            targetOffsetY = bob
+            targetLean = reduceMotion ? 0.0 : -0.10 + sin(continuousPhase * 4.5) * 0.08
+            targetTuft = reduceMotion ? 0.0 : sin(continuousPhase * 4.5 - 0.3) * 0.15
         }
 
         motion.step(
@@ -385,7 +439,10 @@ public final class PetStateMachine: @unchecked Sendable {
             pawBlurAmount: pawBlurBlend,
             sweatAmount: sweatBlend,
             sparkPhase: continuousPhase,
-            celebrationAmount: celebrationBlend
+            celebrationAmount: celebrationBlend,
+            agentLaptopAmount: agentLaptopBlend,
+            agentWaveAmount: agentWaveBlend,
+            amberDotAmount: agentWaveBlend
         )
     }
 

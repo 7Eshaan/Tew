@@ -49,6 +49,9 @@ final class PetLayerRenderer {
     private let rightPawBlur = CAShapeLayer()
 
     private let sweatLayer = CAShapeLayer()
+    private let laptopBaseLayer = CAShapeLayer()
+    private let laptopScreenLayer = CAShapeLayer()
+    private let amberDotLayer = CAShapeLayer()
     private let zLayers: [CATextLayer] = [CATextLayer(), CATextLayer(), CATextLayer()]
     private let sparkLayers: [CAShapeLayer] = (0..<4).map { _ in CAShapeLayer() }
 
@@ -141,12 +144,38 @@ final class PetLayerRenderer {
         // Leaf tuft / crown spring lag
         tuftLayer.transform = CATransform3DMakeRotation(CGFloat(snapshot.tuftAngle), 0, 0, 1)
 
-        // Left & right paw strikes
+        // Left & right paw strikes (or cheerful wave when agent needs you!)
         let pawStroke = 3.6 * unit
         let leftLift = CGFloat(snapshot.leftPawPress) * pawStroke
         let rightLift = CGFloat(snapshot.rightPawPress) * pawStroke
         leftPawLayer.transform = CATransform3DMakeTranslation(0, -leftLift * 0.65 + (leftLift > 0 ? 1.2 * unit : 0), 0)
-        rightPawLayer.transform = CATransform3DMakeTranslation(0, -rightLift * 0.65 + (rightLift > 0 ? 1.2 * unit : 0), 0)
+        if snapshot.agentWaveAmount > 0.1 {
+            let waveAngle = CGFloat(sin(snapshot.sparkPhase * 9.0) * 0.45 * snapshot.agentWaveAmount)
+            let liftUp = CGFloat(snapshot.agentWaveAmount) * 6.5 * unit
+            var wt = CATransform3DMakeTranslation(CGFloat(snapshot.agentWaveAmount) * 1.2 * unit, liftUp, 0)
+            wt = CATransform3DRotate(wt, waveAngle, 0, 0, 1)
+            rightPawLayer.transform = wt
+        } else {
+            rightPawLayer.transform = CATransform3DMakeTranslation(0, -rightLift * 0.65 + (rightLift > 0 ? 1.2 * unit : 0), 0)
+        }
+
+        // Tiny laptop when AI agent is working
+        let laptopAlpha = Float(snapshot.agentLaptopAmount)
+        laptopBaseLayer.opacity = laptopAlpha
+        laptopScreenLayer.opacity = laptopAlpha
+        if laptopAlpha > 0.02 {
+            let screenPulse = CGFloat(0.95 + 0.05 * sin(snapshot.sparkPhase * 6.0))
+            laptopScreenLayer.transform = CATransform3DMakeScale(1, screenPulse, 1)
+        }
+
+        // Amber dot when AI agent needs user attention
+        let dotAlpha = Float(snapshot.amberDotAmount)
+        if dotAlpha > 0.02 {
+            let pulse = Float(0.75 + 0.25 * sin(snapshot.sparkPhase * 5.0))
+            amberDotLayer.opacity = dotAlpha * pulse
+        } else {
+            amberDotLayer.opacity = 0
+        }
 
         let blurAlpha = Float(snapshot.pawBlurAmount)
         leftPawBlur.opacity = blurAlpha * (0.45 + 0.55 * Float(abs(sin(snapshot.sparkPhase * 22.0))))
@@ -223,6 +252,9 @@ final class PetLayerRenderer {
         rightHappyEye.opacity = 0
         leftClosedEye.opacity = 1
         rightClosedEye.opacity = 1
+        laptopBaseLayer.opacity = 0
+        laptopScreenLayer.opacity = 0
+        amberDotLayer.opacity = 0
         sparkLayers.forEach { $0.opacity = 0 }
 
         if case .custom(let pack) = selection, pack.manifest.kind == .frames, let frames = pack.manifest.frames {
@@ -306,12 +338,16 @@ final class PetLayerRenderer {
         characterContainer.addSublayer(leftHappyEye)
         characterContainer.addSublayer(rightHappyEye)
 
+        rootLayer.addSublayer(laptopScreenLayer)
+        rootLayer.addSublayer(laptopBaseLayer)
         rootLayer.addSublayer(leftPawBlur)
         rootLayer.addSublayer(rightPawBlur)
         rootLayer.addSublayer(leftPawLayer)
         rootLayer.addSublayer(rightPawLayer)
 
         characterContainer.addSublayer(sweatLayer)
+        amberDotLayer.opacity = 0
+        rootLayer.addSublayer(amberDotLayer)
 
         for (i, z) in zLayers.enumerated() {
             z.string = i == 1 ? "Z" : "z"
@@ -636,6 +672,31 @@ final class PetLayerRenderer {
             let ry = sin(angle) * 7.5 * unit
             spark.position = CGPoint(x: cx + rx, y: by + bodyH * 0.65 + ry)
         }
+
+        // Tiny laptop perched in front of paws
+        let lapW = 10.5 * unit
+        let lapH = 1.6 * unit
+        laptopBaseLayer.bounds = CGRect(x: 0, y: 0, width: lapW, height: lapH)
+        laptopBaseLayer.position = CGPoint(x: cx, y: by + 0.9 * unit)
+        laptopBaseLayer.path = CGPath(roundedRect: laptopBaseLayer.bounds, cornerWidth: 0.6 * unit, cornerHeight: 0.6 * unit, transform: nil)
+        laptopBaseLayer.lineWidth = max(0.7, 0.8 * unit)
+        laptopBaseLayer.opacity = 0
+
+        let scrW = 9.0 * unit
+        let scrH = 5.4 * unit
+        laptopScreenLayer.bounds = CGRect(x: 0, y: 0, width: scrW, height: scrH)
+        laptopScreenLayer.anchorPoint = CGPoint(x: 0.5, y: 0.0)
+        laptopScreenLayer.position = CGPoint(x: cx, y: by + 1.5 * unit)
+        laptopScreenLayer.path = CGPath(roundedRect: laptopScreenLayer.bounds, cornerWidth: 0.9 * unit, cornerHeight: 0.9 * unit, transform: nil)
+        laptopScreenLayer.lineWidth = max(0.8, 0.85 * unit)
+        laptopScreenLayer.opacity = 0
+
+        // Amber "needs you" dot at top-right
+        let dotR = 4.6 * unit
+        amberDotLayer.bounds = CGRect(x: 0, y: 0, width: dotR, height: dotR)
+        amberDotLayer.position = CGPoint(x: w - 4.2 * unit, y: h - 4.2 * unit)
+        amberDotLayer.path = CGPath(ellipseIn: amberDotLayer.bounds, transform: nil)
+        amberDotLayer.lineWidth = max(0.9, 1.0 * unit)
     }
 
     private func applyColors(isDark: Bool) {
@@ -677,6 +738,12 @@ final class PetLayerRenderer {
             rightPawBlur.strokeColor = ink
 
             sweatLayer.fillColor = NSColor.systemCyan.cgColor
+            laptopBaseLayer.fillColor = ink
+            laptopBaseLayer.strokeColor = halo
+            laptopScreenLayer.fillColor = NSColor.systemTeal.withAlphaComponent(0.9).cgColor
+            laptopScreenLayer.strokeColor = ink
+            amberDotLayer.fillColor = NSColor.systemOrange.cgColor
+            amberDotLayer.strokeColor = halo
             for z in zLayers { z.foregroundColor = ink }
             for s in sparkLayers { s.fillColor = NSColor.systemYellow.cgColor }
 
@@ -711,6 +778,12 @@ final class PetLayerRenderer {
             rightPawBlur.strokeColor = palette.outline.copy(alpha: 0.45)
 
             sweatLayer.fillColor = NSColor.systemTeal.cgColor
+            laptopBaseLayer.fillColor = NSColor(srgbRed: 0.78, green: 0.81, blue: 0.86, alpha: 1.0).cgColor
+            laptopBaseLayer.strokeColor = palette.outline
+            laptopScreenLayer.fillColor = NSColor(srgbRed: 0.25, green: 0.72, blue: 0.96, alpha: 1.0).cgColor
+            laptopScreenLayer.strokeColor = palette.outline
+            amberDotLayer.fillColor = NSColor(srgbRed: 0.96, green: 0.62, blue: 0.04, alpha: 1.0).cgColor
+            amberDotLayer.strokeColor = NSColor.white.cgColor
             for z in zLayers { z.foregroundColor = isDark ? NSColor.white.withAlphaComponent(0.85).cgColor : palette.outline }
             for s in sparkLayers { s.fillColor = NSColor.systemYellow.cgColor }
         }
