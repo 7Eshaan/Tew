@@ -12,32 +12,28 @@ struct OnboardingWindowView: View {
     @State private var practiceText: String = ""
 
     var body: some View {
-        VStack(spacing: 16) {
-            if step == 0 {
-                meetPetStep
-            } else {
-                permissionStep
+        ZStack {
+            TewBackground()
+            VStack(spacing: 16) {
+                if step == 0 {
+                    meetPetStep
+                } else {
+                    permissionStep
+                }
             }
+            .padding(22)
         }
-        .padding(22)
         .frame(width: 440)
+        .preferredColorScheme(.dark)
     }
 
     private var meetPetStep: some View {
         VStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 0.94, green: 0.98, blue: 0.93), Color(red: 0.90, green: 0.95, blue: 0.98)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+            TewTile(radius: 22, fill: Color.white.opacity(0.06), stroke: Color.white.opacity(0.14)) {
                 PetLayerCanvasView(
                     coordinator: coordinator,
                     style: .fullColor,
-                    forcedDarkAppearance: nil,
+                    forcedDarkAppearance: true,
                     onTap: { coordinator.triggerPetted() }
                 )
                 .padding(10)
@@ -103,7 +99,7 @@ struct OnboardingWindowView: View {
             HStack(spacing: 12) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 32))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.white)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tew counts keys, it never reads them.")
@@ -117,7 +113,7 @@ struct OnboardingWindowView: View {
             VStack(alignment: .leading, spacing: 8) {
                 PermissionTierRow(
                     icon: "checkmark.circle.fill",
-                    color: .green,
+                    color: .white,
                     title: "Works out of the box (no permission)",
                     detail: "Reacts to your typing speed and sleeps when you step away."
                 )
@@ -130,8 +126,12 @@ struct OnboardingWindowView: View {
             }
             .padding(12)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.07))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                    )
             )
 
             Toggle("Launch Tew automatically at login", isOn: Binding(
@@ -143,7 +143,7 @@ struct OnboardingWindowView: View {
             if inputMonitor.hasPermission {
                 Label("Input Monitoring is enabled!", systemImage: "checkmark.circle.fill")
                     .font(.caption.bold())
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.white)
             } else if inputMonitor.mode == .promptSuppressedFallback || inputMonitor.mode == .deniedFallback {
                 HStack {
                     Text("If no prompt appeared, enable Tew in System Settings → Privacy & Security → Input Monitoring.")
@@ -158,7 +158,7 @@ struct OnboardingWindowView: View {
                 HStack {
                     Text("Permission updated — relaunch Tew to start exact WPM tracking.")
                         .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
                     Button("Relaunch") {
                         coordinator.preferences.hasCompletedOnboarding = true
                         inputMonitor.relaunchApp()

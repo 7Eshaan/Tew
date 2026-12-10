@@ -8,7 +8,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
     public var sleepTimeoutSeconds: TimeInterval = 120.0
 
     // Milestone 3: Customization & Sounds
-    public var selectedBuiltInSprite: BuiltInSpriteID = .sprout
+    public var selectedBuiltInSprite: BuiltInSpriteID = .cat
     public var selectedCustomSpriteID: String? = nil
     public var selectedSoundPack: SoundPackID = .soft
     public var soundVolume: Double = 0.65
@@ -23,7 +23,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         typingSoundsEnabled: Bool = false,
         agentTrackingEnabled: Bool = false,
         sleepTimeoutSeconds: TimeInterval = 120.0,
-        selectedBuiltInSprite: BuiltInSpriteID = .sprout,
+        selectedBuiltInSprite: BuiltInSpriteID = .cat,
         selectedCustomSpriteID: String? = nil,
         selectedSoundPack: SoundPackID = .soft,
         soundVolume: Double = 0.65,
@@ -54,7 +54,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         typingSoundsEnabled = try c.decodeIfPresent(Bool.self, forKey: .typingSoundsEnabled) ?? false
         agentTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentTrackingEnabled) ?? false
         sleepTimeoutSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .sleepTimeoutSeconds) ?? 120.0
-        selectedBuiltInSprite = try c.decodeIfPresent(BuiltInSpriteID.self, forKey: .selectedBuiltInSprite) ?? .sprout
+        selectedBuiltInSprite = try c.decodeIfPresent(BuiltInSpriteID.self, forKey: .selectedBuiltInSprite) ?? .cat
         selectedCustomSpriteID = try c.decodeIfPresent(String.self, forKey: .selectedCustomSpriteID)
         selectedSoundPack = try c.decodeIfPresent(SoundPackID.self, forKey: .selectedSoundPack) ?? .soft
         soundVolume = try c.decodeIfPresent(Double.self, forKey: .soundVolume) ?? 0.65

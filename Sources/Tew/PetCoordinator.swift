@@ -37,6 +37,10 @@ final class PetCoordinator: NSObject, ObservableObject {
             if isPopoverOpen { refreshStatsSnapshot() }
         }
     }
+    /// Dynamic Island expanded/collapsed state. Published on the coordinator
+    /// (not a plain delegate var) so SwiftUI invalidates reliably even while
+    /// the display link is paused during pet sleep.
+    @Published var islandExpanded: Bool = false
     @Published var useManualSlider: Bool = false {
         didSet {
             stateMachine.manualSliderWPM = useManualSlider ? manualWPM : nil
@@ -78,6 +82,7 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     private var displayLink: CADisplayLink?
     private var previewRenderers: [ObjectIdentifier: PetLayerRenderer] = [:]
+    private var previewForcedSelections: [ObjectIdentifier: SpriteSelection] = [:]
     private var reduceMotionObserver: NSObjectProtocol?
     private var lowPowerObserver: NSObjectProtocol?
     private var micObserverTask: Task<Void, Never>?
@@ -163,9 +168,12 @@ final class PetCoordinator: NSObject, ObservableObject {
         return .builtIn(preferences.selectedBuiltInSprite)
     }
 
-    func registerPreviewRenderer(_ renderer: PetLayerRenderer) {
-        renderer.setSpriteSelection(activeSpriteSelection)
+    func registerPreviewRenderer(_ renderer: PetLayerRenderer, forcedSelection: SpriteSelection? = nil) {
+        renderer.setSpriteSelection(forcedSelection ?? activeSpriteSelection)
         previewRenderers[ObjectIdentifier(renderer)] = renderer
+        if let forcedSelection {
+            previewForcedSelections[ObjectIdentifier(renderer)] = forcedSelection
+        }
         if stateMachine.isFullyAsleep {
             renderer.startNativeSleepAnimation(reduceMotion: effectiveReduceMotion)
         } else {
@@ -175,6 +183,7 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     func unregisterPreviewRenderer(_ renderer: PetLayerRenderer) {
         previewRenderers.removeValue(forKey: ObjectIdentifier(renderer))
+        previewForcedSelections.removeValue(forKey: ObjectIdentifier(renderer))
     }
 
     func triggerTap(isLeft: Bool) {
@@ -302,8 +311,8 @@ final class PetCoordinator: NSObject, ObservableObject {
 
         let sprite = activeSpriteSelection
         menuBar.setSpriteSelection(sprite)
-        for renderer in previewRenderers.values {
-            renderer.setSpriteSelection(sprite)
+        for (id, renderer) in previewRenderers {
+            renderer.setSpriteSelection(previewForcedSelections[id] ?? sprite)
         }
 
         soundEngine.selectedPack = preferences.selectedSoundPack

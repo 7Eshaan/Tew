@@ -1,9 +1,15 @@
 import SwiftUI
 import TewCore
 
+/// Dynamic Island-style menu bar preview.
+/// Collapsed: a black capsule under the menu bar (pet · name · live WPM ·
+/// quick toggles). Expanded: springs open into the full control panel.
+/// Monochrome throughout — colour belongs to the pet artwork only.
 struct PopoverView: View {
     @ObservedObject var coordinator: PetCoordinator
     @ObservedObject var inputMonitor: InputMonitorService
+    @Binding var isExpanded: Bool
+    var onContentHeightChanged: ((CGFloat) -> Void)? = nil
     var onShareDay: () -> Void
     var onOpenSettings: () -> Void
     var onQuit: () -> Void
@@ -13,9 +19,156 @@ struct PopoverView: View {
     private var stats: TypingStatsSnapshot { coordinator.statsSnapshot }
 
     var body: some View {
+        ZStack(alignment: .top) {
+            if isExpanded {
+                expandedPanel
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            } else {
+                capsule
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .top)))
+            }
+        }
+        .frame(width: 392, alignment: .top)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 20)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            onContentHeightChanged?(newHeight)
+        }
+        // Stretch to the fixed island window, content pinned to the top.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .preferredColorScheme(.dark)
+        .animation(.spring(response: 0.48, dampingFraction: 0.84), value: isExpanded)
+    }
+
+    private func toggleExpanded() {
+        withAnimation(.spring(response: 0.48, dampingFraction: 0.84)) {
+            isExpanded.toggle()
+        }
+    }
+
+    // MARK: - Collapsed capsule
+
+    private var capsule: some View {
+        HStack(spacing: 8) {
+            PetLayerCanvasView(
+                coordinator: coordinator,
+                style: .fullColor,
+                forcedDarkAppearance: true,
+                onTap: { coordinator.triggerPetted() }
+            )
+            .frame(width: 52, height: 38)
+            .help("Click to pet \(coordinator.preferences.petName)")
+
+            // Name + WPM area is one explicit button (no container tap gesture:
+            // a gesture on the capsule fired alongside the icon buttons and
+            // double-toggled the expand state).
+            Button(action: toggleExpanded) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(coordinator.preferences.petName)
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(TewTheme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(coordinator.snapshot.state == .idle || coordinator.snapshot.state == .sleeping
+                                      ? TewTheme.textTertiary : TewTheme.textPrimary)
+                                .frame(width: 5, height: 5)
+                            Text(coordinator.snapshot.state.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(TewTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(width: 66, alignment: .leading)
+
+                    Spacer(minLength: 2)
+
+                    VStack(alignment: .trailing, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Text(stats.liveWPM.map { "\(Int(round($0)))" } ?? "—")
+                                .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(stats.liveWPM != nil ? TewTheme.textPrimary : TewTheme.textTertiary)
+                            Text("WPM")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(TewTheme.textTertiary)
+                        }
+                        SparklineView(values: stats.sparkline)
+                            .frame(width: 52, height: 13)
+                    }
+                    .frame(width: 58, alignment: .trailing)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Expand")
+
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 1, height: 30)
+
+            capsuleIconButton(
+                systemImage: coordinator.preferences.typingSoundsEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                isActive: coordinator.preferences.typingSoundsEnabled,
+                help: "Typing sounds"
+            ) {
+                coordinator.preferences.typingSoundsEnabled.toggle()
+            }
+            capsuleIconButton(
+                systemImage: "cpu",
+                isActive: coordinator.preferences.agentTrackingEnabled,
+                help: "AI agent tracking"
+            ) {
+                coordinator.preferences.agentTrackingEnabled.toggle()
+            }
+            capsuleIconButton(systemImage: "square.and.arrow.up", isActive: false, help: "Share my day") {
+                onShareDay()
+            }
+            capsuleIconButton(systemImage: "chevron.down", isActive: false, help: "Expand") {
+                toggleExpanded()
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(width: 368, height: 62)
+        .background(
+            RoundedRectangle(cornerRadius: 31, style: .continuous)
+                .fill(Color(red: 0.04, green: 0.04, blue: 0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 31, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.55), radius: 20, y: 8)
+    }
+
+    private func capsuleIconButton(systemImage: String, isActive: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isActive ? TewTheme.textPrimary : TewTheme.textTertiary)
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle()
+                        .fill(Color.white.opacity(isActive ? 0.12 : 0.05))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(isActive ? 0.22 : 0.08), lineWidth: 1))
+                )
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: - Expanded panel
+
+    private var expandedPanel: some View {
         VStack(spacing: 12) {
             headerSection
             wpmCard
+            windowTilesRow
             summaryMetricsRow
 
             if coordinator.preferences.agentTrackingEnabled {
@@ -24,194 +177,234 @@ struct PopoverView: View {
             }
 
             togglesSection
-            Divider()
             footerSection
         }
         .padding(14)
-        .frame(width: 344)
+        .frame(width: 372)
+        .background(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Color(red: 0.03, green: 0.03, blue: 0.03))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.55), radius: 24, y: 10)
         .animation(.easeInOut(duration: 0.18), value: coordinator.preferences.agentTrackingEnabled)
     }
 
-    // MARK: - Header (Pet + Editable Name)
+    // MARK: Header (Pet + Editable Name)
 
     private var headerSection: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(.quaternary, lineWidth: 1)
-                    )
-
+            TewTile(
+                radius: 20,
+                stroke: stats.liveWPM != nil ? Color.white.opacity(0.55) : TewTheme.cardStroke,
+                strokeWidth: stats.liveWPM != nil ? 1.5 : 1
+            ) {
                 PetLayerCanvasView(
                     coordinator: coordinator,
                     style: .fullColor,
-                    forcedDarkAppearance: nil,
+                    forcedDarkAppearance: true,
                     onTap: { coordinator.triggerPetted() }
                 )
-                .padding(4)
+                .padding(5)
             }
-            .frame(width: 86, height: 68)
+            .frame(width: 86, height: 70)
             .help("Click to pet \(coordinator.preferences.petName)")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) {
                     TextField("Pet name", text: $coordinator.preferences.petName)
                         .textFieldStyle(.plain)
-                        .font(.headline)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(TewTheme.textPrimary)
+                        .tint(.white)
                         .focused($nameFieldFocused)
                         .onSubmit {
                             let trimmed = coordinator.preferences.petName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if trimmed.isEmpty {
-                                coordinator.preferences.petName = "Tew"
-                            } else {
-                                coordinator.preferences.petName = String(trimmed.prefix(24))
-                            }
+                            coordinator.preferences.petName = trimmed.isEmpty ? "Tew" : String(trimmed.prefix(24))
                             nameFieldFocused = false
                         }
                     Image(systemName: "pencil")
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(TewTheme.textTertiary)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(nameFieldFocused ? Color(nsColor: .textBackgroundColor) : Color.clear)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(nameFieldFocused ? Color.white.opacity(0.10) : Color.clear)
                 )
 
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(stateAccentColor)
+                        .fill(coordinator.snapshot.state == .idle || coordinator.snapshot.state == .sleeping
+                              ? TewTheme.textTertiary : TewTheme.textPrimary)
                         .frame(width: 7, height: 7)
                     Text(coordinator.snapshot.state.displayName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(TewTheme.textSecondary)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
 
                 if !inputMonitor.hasPermission {
                     HStack(spacing: 6) {
                         Text(inputMonitor.mode == .needsRelaunch ? "Relaunch for stats" : "Counter mode")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(TewTheme.textSecondary)
                         if inputMonitor.mode == .needsRelaunch {
                             Button("Relaunch") { inputMonitor.relaunchApp() }
                                 .buttonStyle(.link)
-                                .font(.caption2)
+                                .font(.caption2.weight(.semibold))
+                                .tint(.white)
                         } else {
                             Button("Enable stats") { inputMonitor.requestInputMonitoring() }
                                 .buttonStyle(.link)
-                                .font(.caption2)
+                                .font(.caption2.weight(.semibold))
+                                .tint(.white)
                         }
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 7)
                 }
             }
             Spacer(minLength: 0)
+
+            Button(action: toggleExpanded) {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(TewTheme.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.white.opacity(0.07)))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help("Collapse")
         }
     }
 
-    // MARK: - Live WPM + Window Averages + Sparkline
+    // MARK: - Live WPM hero + sparkline
 
     private var wpmCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                if let live = stats.liveWPM {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("\(Int(round(live)))")
-                            .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
-                        Text("WPM live")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else if stats.hasAnyActivity {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("Resting")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Text("· ready to type")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Quiet keyboard")
-                            .font(.subheadline.weight(.semibold))
-                        Text(inputMonitor.hasPermission
-                             ? "Type anywhere to see your rhythm."
-                             : "Pet reacts now; enable Input Monitoring for WPM.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer()
-            }
-
-            SparklineView(values: stats.sparkline)
-                .frame(height: 32)
-
-            HStack(spacing: 6) {
-                ForEach(TimeWindow.allCases) { window in
-                    let isSelected = coordinator.selectedSparklineWindow == window
-                    let avg = stats.average(for: window)
-                    Button {
-                        coordinator.selectedSparklineWindow = window
-                    } label: {
-                        VStack(spacing: 1) {
-                            Text(window.rawValue)
-                                .font(.caption2)
-                                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                            Text(avg.map { "\(Int(round($0)))" } ?? "—")
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(avg == nil ? .tertiary : .primary)
+        TewTile(radius: TewTheme.heroRadius) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    if let live = stats.liveWPM {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text("\(Int(round(live)))")
+                                .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(TewTheme.textPrimary)
+                            Text("WPM live")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(TewTheme.textSecondary)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor))
-                        )
+                    } else if stats.hasAnyActivity {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("Resting")
+                                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                                .foregroundStyle(TewTheme.textPrimary)
+                            Text("· ready to type")
+                                .font(.caption)
+                                .foregroundStyle(TewTheme.textTertiary)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Quiet keyboard")
+                                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                .foregroundStyle(TewTheme.textPrimary)
+                            Text(inputMonitor.hasPermission
+                                 ? "Type anywhere to see your rhythm."
+                                 : "Pet reacts now; enable Input Monitoring for WPM.")
+                                .font(.caption2)
+                                .foregroundStyle(TewTheme.textSecondary)
+                        }
                     }
-                    .buttonStyle(.plain)
+                    Spacer()
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(TewTheme.textTertiary)
                 }
+
+                SparklineView(values: stats.sparkline)
+                    .frame(height: 34)
             }
+            .padding(14)
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(.quaternary, lineWidth: 1)
-                )
-        )
     }
 
-    // MARK: - Keystrokes Today / Best Burst / Streak
+    // MARK: - Time-window tiles
+
+    private var windowTilesRow: some View {
+        HStack(spacing: 8) {
+            ForEach(TimeWindow.allCases) { window in
+                let isSelected = coordinator.selectedSparklineWindow == window
+                let avg = stats.average(for: window)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        coordinator.selectedSparklineWindow = window
+                    }
+                } label: {
+                    TewGridTile(isSelected: isSelected) {
+                        VStack(spacing: 2) {
+                            Text(avg.map { "\(Int(round($0)))" } ?? "—")
+                                .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(avg == nil ? TewTheme.textTertiary : TewTheme.textPrimary)
+                            Text(window.rawValue)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isSelected ? TewTheme.textPrimary : TewTheme.textSecondary)
+                        }
+                        .padding(.top, isSelected ? 18 : 9)
+                        .padding(.bottom, 9)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Keystrokes Today / Best Burst / Streak tiles
 
     private var summaryMetricsRow: some View {
         HStack(spacing: 8) {
-            MetricTile(
+            metricTile(
+                icon: "keyboard",
                 title: "Today",
                 value: stats.keystrokesToday > 0 ? stats.keystrokesToday.formatted() : "Fresh",
-                subtitle: stats.keystrokesToday > 0 ? "keys" : "no keys yet",
-                isEmpty: stats.keystrokesToday == 0
+                valueIsDim: stats.keystrokesToday == 0
             )
-            MetricTile(
+            metricTile(
+                icon: "bolt.fill",
                 title: "Best Burst",
                 value: stats.bestBurstWPM.map { "\(Int(round($0)))" } ?? "—",
-                subtitle: stats.bestBurstWPM != nil ? "peak wpm" : "waiting",
-                isEmpty: stats.bestBurstWPM == nil
+                valueIsDim: stats.bestBurstWPM == nil
             )
-            MetricTile(
+            metricTile(
+                icon: "flame.fill",
                 title: "Streak",
                 value: stats.currentStreakDays > 0 ? "\(stats.currentStreakDays)d" : "New",
-                subtitle: stats.currentStreakDays == 1 ? "day" : (stats.currentStreakDays > 1 ? "days" : "start today"),
-                isEmpty: stats.currentStreakDays == 0
+                valueIsDim: stats.currentStreakDays == 0
             )
+        }
+    }
+
+    private func metricTile(icon: String, title: String, value: String, valueIsDim: Bool) -> some View {
+        TewTile {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(TewTheme.textSecondary)
+                    Text(title)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(TewTheme.textSecondary)
+                }
+                Text(value)
+                    .font(.system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(valueIsDim ? TewTheme.textSecondary : TewTheme.textPrimary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
         }
     }
 
@@ -221,66 +414,55 @@ struct PopoverView: View {
         let agentSnap = coordinator.agentSnapshot
         let now = Date().timeIntervalSince1970
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(agentDotColor(agentSnap.overallState))
-                    .frame(width: 8, height: 8)
+        return TewTile {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(agentSnap.overallState == .idle ? TewTheme.textTertiary : TewTheme.textPrimary)
+                        .frame(width: 8, height: 8)
 
-                Text("AI Agents · \(agentSnap.overallState.displayName)")
-                    .font(.caption.weight(.semibold))
+                    Text("AI Agents · \(agentSnap.overallState.displayName)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(TewTheme.textPrimary)
 
-                Spacer()
+                    Spacer()
 
-                if agentSnap.totalAgentSecondsToday >= 1.0 {
-                    Text("\(formatDuration(agentSnap.totalAgentSecondsToday)) today")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                } else if coordinator.installedAgentHooks.isEmpty {
-                    Button("Set up hooks…", action: onOpenSettings)
-                        .buttonStyle(.link)
-                        .font(.caption2)
-                } else {
-                    Text("Ready")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            if !agentSnap.activeSessions.isEmpty {
-                ForEach(agentSnap.activeSessions.prefix(2)) { session in
-                    HStack(spacing: 6) {
-                        Text(session.provider.displayName)
-                            .font(.caption2.weight(.medium))
-                        Text("· \(session.state.displayName)")
-                            .font(.caption2)
-                            .foregroundStyle(session.state == .needsYou ? .orange : .secondary)
-                        Spacer()
-                        Text(formatDuration(session.elapsedSeconds(at: now)))
+                    if agentSnap.totalAgentSecondsToday >= 1.0 {
+                        Text("\(formatDuration(agentSnap.totalAgentSecondsToday)) today")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(TewTheme.textSecondary)
+                    } else if coordinator.installedAgentHooks.isEmpty {
+                        Button("Set up hooks…", action: onOpenSettings)
+                            .buttonStyle(.plain)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(TewTheme.textPrimary)
+                            .underline()
+                    } else {
+                        Text("Ready")
+                            .font(.caption2)
+                            .foregroundStyle(TewTheme.textTertiary)
+                    }
+                }
+
+                if !agentSnap.activeSessions.isEmpty {
+                    ForEach(agentSnap.activeSessions.prefix(2)) { session in
+                        HStack(spacing: 6) {
+                            Text(session.provider.displayName)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(TewTheme.textPrimary)
+                            Text("· \(session.state.displayName)")
+                                .font(.caption2)
+                                .foregroundStyle(TewTheme.textSecondary)
+                            Spacer()
+                            Text(formatDuration(session.elapsedSeconds(at: now)))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(TewTheme.textSecondary)
+                        }
                     }
                 }
             }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(.quaternary, lineWidth: 1)
-                )
-        )
-    }
-
-    private func agentDotColor(_ state: AgentLifecycleState) -> Color {
-        switch state {
-        case .working: .blue
-        case .needsYou: .orange
-        case .done: .green
-        case .idle: .secondary.opacity(0.6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
     }
 
@@ -293,25 +475,22 @@ struct PopoverView: View {
         return String(format: "%02d:%02d", m, s)
     }
 
-    // MARK: - Toggles
+    // MARK: - Toggles (monochrome icon chips)
 
     private var togglesSection: some View {
-        VStack(spacing: 6) {
-            ToggleRow(
-                icon: "gauge.with.dots.needle.33percent",
-                title: "WPM in menu bar",
-                isOn: $coordinator.preferences.showWPMInMenuBar
-            )
-            ToggleRow(
-                icon: "speaker.wave.2",
-                title: "Typing sounds",
-                isOn: $coordinator.preferences.typingSoundsEnabled
-            )
-            ToggleRow(
-                icon: "cpu",
-                title: "AI agent tracking",
-                isOn: $coordinator.preferences.agentTrackingEnabled
-            )
+        TewTile {
+            VStack(spacing: 2) {
+                ToggleRow(icon: "gauge.with.dots.needle.33percent",
+                          title: "WPM in menu bar", isOn: $coordinator.preferences.showWPMInMenuBar)
+                Divider().overlay(Color.white.opacity(0.06))
+                ToggleRow(icon: "speaker.wave.2.fill",
+                          title: "Typing sounds", isOn: $coordinator.preferences.typingSoundsEnabled)
+                Divider().overlay(Color.white.opacity(0.06))
+                ToggleRow(icon: "cpu",
+                          title: "AI agent tracking", isOn: $coordinator.preferences.agentTrackingEnabled)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
     }
 
@@ -321,34 +500,29 @@ struct PopoverView: View {
         HStack(spacing: 8) {
             Button(action: onShareDay) {
                 Label("Share my day", systemImage: "square.and.arrow.up")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.black)
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(.plain)
 
             Button("Settings…", action: onOpenSettings)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(TewTheme.textPrimary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(TewTheme.cardFillStrong))
+                .buttonStyle(.plain)
 
             Button("Quit", action: onQuit)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-        }
-    }
-
-    private var stateAccentColor: Color {
-        switch coordinator.snapshot.state {
-        case .sleeping: .indigo
-        case .waking: .teal
-        case .idle: .secondary
-        case .tappingSlow: .green
-        case .tappingFast: .orange
-        case .frenzy: .red
-        case .winded: .purple
-        case .petted: .pink
-        case .newPersonalBest, .agentDone: .yellow
-        case .agentWorking: .blue
-        case .agentNeedsYou: .orange
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(TewTheme.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .buttonStyle(.plain)
         }
     }
 }
@@ -368,7 +542,7 @@ private struct SparklineView: View {
                         p.move(to: CGPoint(x: 0, y: y))
                         p.addLine(to: CGPoint(x: geo.size.width, y: y))
                     }
-                    .stroke(Color.secondary.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .stroke(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             } else {
                 let points = normalizedPoints(size: geo.size, maxVal: maxVal)
@@ -383,13 +557,7 @@ private struct SparklineView: View {
                         path.addLine(to: CGPoint(x: last.x, y: geo.size.height))
                         path.closeSubpath()
                     }
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.accentColor.opacity(0.25), Color.accentColor.opacity(0.02)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .fill(Color.white.opacity(0.12))
 
                     Path { path in
                         guard let first = points.first else { return }
@@ -398,7 +566,7 @@ private struct SparklineView: View {
                             path.addLine(to: pt)
                         }
                     }
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                 }
             }
         }
@@ -418,57 +586,24 @@ private struct SparklineView: View {
     }
 }
 
-private struct MetricTile: View {
-    let title: String
-    let value: String
-    let subtitle: String
-    let isEmpty: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.callout.monospacedDigit().weight(.semibold))
-                .foregroundStyle(isEmpty ? .secondary : .primary)
-            Text(subtitle)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(.quaternary, lineWidth: 1)
-                )
-        )
-    }
-}
-
 private struct ToggleRow: View {
     let icon: String
     let title: String
     @Binding var isOn: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
+        HStack(spacing: 10) {
+            TewIconChip(systemImage: icon, isActive: isOn, size: 32)
             Text(title)
-                .font(.callout)
+                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                .foregroundStyle(TewTheme.textPrimary)
             Spacer()
             Toggle("", isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .tint(.white)
         }
-        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
     }
 }

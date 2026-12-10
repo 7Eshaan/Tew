@@ -7,6 +7,8 @@ struct HiddenMenuBarWindowView: View {
     var onDismiss: () -> Void
 
     var body: some View {
+        ZStack {
+        TewBackground()
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Image(systemName: "menubar.arrow.up.rectangle")
@@ -41,8 +43,12 @@ struct HiddenMenuBarWindowView: View {
             }
             .padding(12)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.07))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                    )
             )
 
             HStack {
@@ -60,7 +66,9 @@ struct HiddenMenuBarWindowView: View {
             }
         }
         .padding(18)
+        }
         .frame(width: 440)
+        .preferredColorScheme(.dark)
     }
 }
 

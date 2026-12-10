@@ -45,7 +45,7 @@ Example `manifest.json`:
 
 ### Option B: Vector Palette Pack (`"kind": "vector"`)
 
-Use Tew's built-in Core Animation vector shapes (`"drop"`, `"pebble"`, or `"dew"`) with custom `#RRGGBB` colors:
+Use Tew's built-in Core Animation vector animals (`"cat"`, `"dog"`, or `"bunny"`; legacy `"drop"`/`"pebble"`/`"dew"` still map to cat/dog/bunny) with custom `#RRGGBB` colors:
 
 ```json
 {
@@ -55,7 +55,7 @@ Use Tew's built-in Core Animation vector shapes (`"drop"`, `"pebble"`, or `"dew"
   "author": "Your Name",
   "kind": "vector",
   "vector": {
-    "bodyShape": "pebble",
+    "bodyShape": "dog",
     "bodyHex": "#DDE8FF",
     "outlineHex": "#1F2A44",
     "tuftHex": "#5B8DEF",

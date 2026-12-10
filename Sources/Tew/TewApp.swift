@@ -1,11 +1,15 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 @main
 @MainActor
-final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var coordinator: PetCoordinator!
-    private var popover: NSPopover?
+    private var islandWindow: NSWindow?
+    private var islandContentHeight: CGFloat = 92
+    private var islandClickMonitor: Any?
+    private var islandGlobalClickMonitor: Any?
     private var previewWindow: NSWindow?
     private var shareWindow: NSWindow?
     private var onboardingWindow: NSWindow?
@@ -39,7 +43,25 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.checkMenuBarVisibilityAfterDelay()
+                guard let self else { return }
+                if self.islandWindow?.isVisible == true {
+                    self.positionIslandWindow()
+                }
+                self.checkMenuBarVisibilityAfterDelay()
+            }
+        }
+
+        // Primary island dismissal: clicking into another app resigns our
+        // activation. (Global mouse monitors don't reliably receive
+        // synthetic clicks, and own-window switches keep us active.)
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.islandWindow?.isVisible == true else { return }
+                self.closePopover()
             }
         }
 
@@ -82,10 +104,10 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         coordinator?.shutdown()
     }
 
-    // MARK: - Popover
+    // MARK: - Dynamic Island capsule
 
     func togglePopover() {
-        if let pop = popover, pop.isShown {
+        if islandWindow?.isVisible == true {
             closePopover()
         } else {
             showPopover()
@@ -93,16 +115,22 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func showPopover() {
-        guard let button = coordinator.menuBar.statusItem.button else { return }
-        if popover == nil {
-            let pop = NSPopover()
-            pop.behavior = .transient
-            pop.animates = true
-            pop.delegate = self
-
+        guard coordinator.menuBar.statusItem.button != nil else { return }
+        if islandWindow == nil {
+            let expandedBinding = Binding<Bool>(
+                get: { [weak self] in self?.coordinator.islandExpanded ?? false },
+                set: { [weak self] newValue in
+                    guard let self, self.coordinator.islandExpanded != newValue else { return }
+                    self.coordinator.islandExpanded = newValue
+                }
+            )
             let view = PopoverView(
                 coordinator: coordinator,
                 inputMonitor: coordinator.inputMonitor,
+                isExpanded: expandedBinding,
+                onContentHeightChanged: { [weak self] height in
+                    self?.updateIslandContentHeight(height)
+                },
                 onShareDay: { [weak self] in
                     self?.showShareWindow()
                 },
@@ -114,22 +142,115 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     NSApp.terminate(nil)
                 }
             )
-            pop.contentViewController = NSHostingController(rootView: view)
-            popover = pop
+            let hosting = NSHostingView(rootView: view)
+            hosting.appearance = NSAppearance(named: .darkAqua)
+
+            // Transparent window sized to the SwiftUI content. The frame is
+            // re-anchored on every geometry report (i.e. every frame of the
+            // expand/collapse spring), so the window can never lag behind
+            // and clip the panel — the old one-shot resize raced the spring.
+            let win = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 412, height: 96),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            win.backgroundColor = .clear
+            win.isOpaque = false
+            win.hasShadow = false
+            win.level = .popUpMenu
+            win.animationBehavior = .none
+            win.collectionBehavior = [.fullScreenAuxiliary]
+            win.delegate = self
+            win.contentView = hosting
+            islandWindow = win
         }
 
+        coordinator.islandExpanded = false
+        islandContentHeight = 92
+        positionIslandWindow()
         coordinator.isPopoverOpen = true
         NSApp.activate(ignoringOtherApps: true)
-        popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
+        islandWindow?.makeKeyAndOrderFront(nil)
+        installIslandClickMonitor()
     }
 
     func closePopover() {
-        popover?.performClose(nil)
+        removeIslandClickMonitor()
+        islandWindow?.orderOut(nil)
+        islandContentHeight = 92
+        coordinator.islandExpanded = false
         coordinator.isPopoverOpen = false
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        coordinator.isPopoverOpen = false
+    /// Island window frame: fixed width, height = last reported content
+    /// height, top anchored just below the menu bar under the status item.
+    private func positionIslandWindow() {
+        guard let win = islandWindow,
+              let buttonWindow = coordinator.menuBar.statusItem.button?.window,
+              let screen = buttonWindow.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let width: CGFloat = 412
+        let height = min(max(islandContentHeight, 60), visible.height)
+        var x = buttonWindow.frame.midX - width / 2
+        x = min(max(x, visible.minX + 6), max(visible.minX + 6, visible.maxX - width - 6))
+        let top = visible.maxY - 2
+        win.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: false)
+    }
+
+    private func updateIslandContentHeight(_ height: CGFloat) {
+        guard islandWindow?.isVisible == true, height > 10, abs(islandContentHeight - height) > 0.5 else { return }
+        islandContentHeight = height
+        positionIslandWindow()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let win = notification.object as? NSWindow, win === islandWindow, win.isVisible else { return }
+        // Deferred so a status-item toggle in the same click can win the race.
+        // NOTE: isKeyWindow is app-scoped (stays true after an app switch),
+        // so dismissal keys off app activation, not key-window status.
+        // Switching to our own Settings/Share windows keeps the app active
+        // and must not dismiss (those paths close the island explicitly).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, let win = self.islandWindow, win.isVisible, !NSApp.isActive else { return }
+            self.closePopover()
+        }
+    }
+
+    private func installIslandClickMonitor() {
+        removeIslandClickMonitor()
+        // Local: clicks on our own other windows (Settings, Share, ...).
+        islandClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let win = self.islandWindow else { return event }
+            if event.window == win { return event }
+            if event.window == self.coordinator.menuBar.statusItem.button?.window { return event }
+            let location = NSEvent.mouseLocation
+            if !win.frame.contains(location) {
+                self.closePopover()
+            }
+            return event
+        }
+        // Global: clicks in other apps (primary outside-click dismissal;
+        // local monitors never see those events).
+        islandGlobalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self, let win = self.islandWindow, win.isVisible else { return }
+            let location = NSEvent.mouseLocation
+            if win.frame.contains(location) { return }
+            if let buttonFrame = self.coordinator.menuBar.statusItem.button?.window?.frame,
+               buttonFrame.contains(location) { return }
+            self.closePopover()
+        }
+    }
+
+    private func removeIslandClickMonitor() {
+        if let monitor = islandClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            islandClickMonitor = nil
+        }
+        if let monitor = islandGlobalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            islandGlobalClickMonitor = nil
+        }
     }
 
     // MARK: - Windows
@@ -160,6 +281,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             backing: .buffered,
             defer: false
         )
+        win.appearance = NSAppearance(named: .darkAqua)
         win.title = "Tew — Settings & Customization"
         win.contentView = hosting
         win.isReleasedWhenClosed = false
@@ -185,6 +307,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             backing: .buffered,
             defer: false
         )
+        win.appearance = NSAppearance(named: .darkAqua)
         win.title = "Share My Day with \(coordinator.preferences.petName)"
         win.contentView = hosting
         win.isReleasedWhenClosed = false
@@ -217,6 +340,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             backing: .buffered,
             defer: false
         )
+        win.appearance = NSAppearance(named: .darkAqua)
         win.title = "Welcome to Tew"
         win.contentView = hosting
         win.isReleasedWhenClosed = false
@@ -259,6 +383,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             backing: .buffered,
             defer: false
         )
+        win.appearance = NSAppearance(named: .darkAqua)
         win.title = "Tew — Menu Bar Visibility"
         win.contentView = hosting
         win.isReleasedWhenClosed = false

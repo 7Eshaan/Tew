@@ -7,10 +7,11 @@ struct PetLayerCanvasView: NSViewRepresentable {
     let coordinator: PetCoordinator
     let style: PetRenderStyle
     let forcedDarkAppearance: Bool?
+    var forcedSelection: SpriteSelection? = nil
     var onTap: (() -> Void)?
 
     func makeNSView(context: Context) -> PetHostNSView {
-        let view = PetHostNSView(coordinator: coordinator, style: style, forcedDarkAppearance: forcedDarkAppearance)
+        let view = PetHostNSView(coordinator: coordinator, style: style, forcedDarkAppearance: forcedDarkAppearance, forcedSelection: forcedSelection)
         view.onTap = onTap
         return view
     }
@@ -26,7 +27,7 @@ struct PetLayerCanvasView: NSViewRepresentable {
         private var forcedDark: Bool?
         var onTap: (() -> Void)?
 
-        init(coordinator: PetCoordinator, style: PetRenderStyle, forcedDarkAppearance: Bool?) {
+        init(coordinator: PetCoordinator, style: PetRenderStyle, forcedDarkAppearance: Bool?, forcedSelection: SpriteSelection? = nil) {
             self.coordinator = coordinator
             self.forcedDark = forcedDarkAppearance
             let scale = NSScreen.main?.backingScaleFactor ?? 2.0
@@ -35,7 +36,7 @@ struct PetLayerCanvasView: NSViewRepresentable {
             wantsLayer = true
             layer?.addSublayer(renderer.rootLayer)
             updateAppearance(forcedDarkAppearance: forcedDarkAppearance)
-            coordinator.registerPreviewRenderer(renderer)
+            coordinator.registerPreviewRenderer(renderer, forcedSelection: forcedSelection)
         }
 
         required init?(coder: NSCoder) {
@@ -86,23 +87,17 @@ struct AnimationPreviewWindowView: View {
             HStack(spacing: 14) {
                 VStack(spacing: 6) {
                     ZStack(alignment: .bottomTrailing) {
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(nsColor: .controlBackgroundColor), Color(nsColor: .windowBackgroundColor)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .strokeBorder(.quaternary, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
                             )
 
                         PetLayerCanvasView(
                             coordinator: coordinator,
                             style: .fullColor,
-                            forcedDarkAppearance: nil,
+                            forcedDarkAppearance: true,
                             onTap: { coordinator.triggerPetted() }
                         )
                         .padding(8)
@@ -247,7 +242,7 @@ struct AnimationPreviewWindowView: View {
                 GroupBox("Input Monitoring") {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(inputMonitor.hasPermission ? Color.green : Color.orange)
+                            .fill(inputMonitor.hasPermission ? Color.white : Color.white.opacity(0.35))
                             .frame(width: 8, height: 8)
                         Text(inputMonitor.hasPermission ? "Granted" : "Counter Mode")
                             .font(.caption.bold())
@@ -268,6 +263,7 @@ struct AnimationPreviewWindowView: View {
         }
         .padding(16)
         .frame(width: 660)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -284,18 +280,10 @@ private struct StatePill: View {
     }
 
     private var pillColor: Color {
+        // Monochrome: active states are white, resting states grey.
         switch state {
-        case .sleeping: .indigo
-        case .waking: .teal
-        case .idle: .secondary
-        case .tappingSlow: .green
-        case .tappingFast: .orange
-        case .frenzy: .red
-        case .winded: .purple
-        case .petted: .pink
-        case .newPersonalBest, .agentDone: .yellow
-        case .agentWorking: .blue
-        case .agentNeedsYou: .orange
+        case .sleeping, .idle: .secondary
+        default: .white
         }
     }
 }

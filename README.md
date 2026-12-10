@@ -8,7 +8,7 @@ A tiny, 100% native Swift 6 menu bar pet for macOS 14+ that reacts to your typin
 
 ## Features
 
-- **Expressive Menu Bar Pet:** Original sprout/mochi creature (`Sprout`, `Pebble`, `Dew`) with continuous typing speed, left/right paw mapping, squash & stretch, anticipation, leaf-tuft spring lag, idle blinks/glances/yawns, frenzy blur paws & sparks, winded cool-down, hover-rub petting, and drifting sleep `Z`s.
+- **Expressive Menu Bar Pet:** Original bongo-style vector animals — Miso the ginger cat, Biscuit the puppy, and Pudding the bunny (big heads, paws hammering a desk strip to your rhythm) — with continuous typing speed, left/right paw mapping, squash & stretch, anticipation, ear/tuft spring lag, wagging tails, idle blinks/glances/yawns, frenzy blur paws & sparks, winded cool-down, hover-rub petting, and drifting sleep `Z`s. Clicking the menu bar pet opens a monochrome black-and-white Dynamic Island-style capsule that springs open into the full stats/toggles panel.
 - **Permission-Free Out of the Box:** Reacts immediately using `CGEventSource.counterForEventType`. Granting **Input Monitoring** unlocks left/right paws, exact WPM (`1h`, `6h`, `12h`, `24h` averages + sparkline), best burst, and day streaks.
 - **AI Coding Agents (Off by Default):** Official lifecycle hooks for **Claude Code**, **Codex**, and **Cursor** — shows a tiny laptop when working, waves with an amber dot when waiting on you, celebrates completion, and tracks active session & daily agent time.
 - **Low-Latency Typing Sounds (Off by Default):** 4 synthesized sound packs (`Soft`, `Mechanical`, `Bubble`, `Wood`), pitch variation, custom clip import, global mute shortcut (`⌃⌥M`), and automatic CoreAudio mic-in-use muting.

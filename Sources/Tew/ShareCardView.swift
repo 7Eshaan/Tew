@@ -25,6 +25,8 @@ struct ShareDayWindowView: View {
     }
 
     var body: some View {
+        ZStack {
+        TewBackground()
         VStack(alignment: .leading, spacing: 14) {
             if let img = renderedImage {
                 Image(nsImage: img)
@@ -72,7 +74,9 @@ struct ShareDayWindowView: View {
             }
         }
         .padding(18)
+        }
         .frame(width: 676)
+        .preferredColorScheme(.dark)
         .onAppear {
             renderShareCard()
         }

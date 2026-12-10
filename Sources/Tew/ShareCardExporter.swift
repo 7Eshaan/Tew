@@ -155,8 +155,8 @@ enum PetSnapshotRenderer {
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             ) else { continue }
 
-            // Soft cream background card for crisp GIF palette
-            ctx.setFillColor(NSColor(srgbRed: 0.97, green: 0.98, blue: 0.96, alpha: 1.0).cgColor)
+            // Deep-space dark background card for crisp GIF palette
+            ctx.setFillColor(NSColor(srgbRed: 0.02, green: 0.02, blue: 0.02, alpha: 1.0).cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: pw, height: ph))
             ctx.scaleBy(x: scale, y: scale)
             renderer.rootLayer.render(in: ctx)
@@ -238,7 +238,7 @@ enum PetSnapshotRenderer {
                 space: cs,
                 bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
                ) {
-                ctx.setFillColor(NSColor(srgbRed: 0.96, green: 0.98, blue: 0.95, alpha: 1.0).cgColor)
+                ctx.setFillColor(NSColor(srgbRed: 0.02, green: 0.02, blue: 0.02, alpha: 1.0).cgColor)
                 ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
                 ctx.saveGState()
@@ -266,21 +266,17 @@ struct ShareCardCanvas: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.95, green: 0.98, blue: 0.94),
-                    Color(red: 0.91, green: 0.96, blue: 0.98)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            Color(red: 0.02, green: 0.02, blue: 0.02)
 
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .center, spacing: 16) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(Color.white.opacity(0.92))
-                            .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+                            .fill(Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                            )
                         Image(nsImage: petImage)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
@@ -291,18 +287,18 @@ struct ShareCardCanvas: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(data.petName)
                             .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color(red: 0.11, green: 0.16, blue: 0.14))
+                            .foregroundStyle(.white)
                         Text("My macOS coding companion")
                             .font(.system(size: 14, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color(red: 0.34, green: 0.42, blue: 0.39))
+                            .foregroundStyle(Color.white.opacity(0.60))
 
                         if data.streakDays > 0 {
                             Text("\(data.streakDays)-day streak")
                                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
-                                .background(Capsule().fill(Color(red: 0.22, green: 0.72, blue: 0.42).opacity(0.16)))
-                                .foregroundStyle(Color(red: 0.11, green: 0.48, blue: 0.26))
+                                .background(Capsule().fill(Color.white.opacity(0.12)))
+                                .foregroundStyle(.white)
                         }
                     }
                     Spacer()
@@ -318,16 +314,16 @@ struct ShareCardCanvas: View {
                 HStack {
                     Text("Tew")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color(red: 0.13, green: 0.19, blue: 0.16))
+                        .foregroundStyle(.white)
                     Text("·")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.white.opacity(0.40))
                     Text(data.downloadURLString)
                         .font(.system(size: 13, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.26, green: 0.36, blue: 0.33))
+                        .foregroundStyle(Color.white.opacity(0.75))
                     Spacer()
                     Text("100% private · stays on Mac")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color(red: 0.38, green: 0.45, blue: 0.42))
+                        .foregroundStyle(Color.white.opacity(0.50))
                 }
             }
             .padding(28)
@@ -345,16 +341,20 @@ private struct ShareStatBox: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color(red: 0.38, green: 0.45, blue: 0.42))
+                .foregroundStyle(Color.white.opacity(0.55))
             Text(value)
                 .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(Color(red: 0.11, green: 0.16, blue: 0.14))
+                .foregroundStyle(.white)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.88))
+                .fill(Color.white.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                )
         )
     }
 }

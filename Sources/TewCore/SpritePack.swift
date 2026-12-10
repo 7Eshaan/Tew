@@ -1,26 +1,48 @@
 import Foundation
 
 public enum BuiltInSpriteID: String, CaseIterable, Codable, Sendable, Identifiable {
-    case sprout
-    case pebble
-    case dew
+    case cat
+    case dog
+    case bunny
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .sprout: "Sprout (Tew)"
-        case .pebble: "Pebble"
-        case .dew: "Dew"
+        case .cat: "Miso · Cat"
+        case .dog: "Biscuit · Dog"
+        case .bunny: "Pudding · Bunny"
         }
     }
 
     public var tagline: String {
         switch self {
-        case .sprout: "Cozy cream-mint mochi with a bouncy leaf tuft"
-        case .pebble: "Sleepy river-stone puff with a curled fern sprout"
-        case .dew: "Bouncy peach-dew creature with twin round buds"
+        case .cat: "Ginger loaf with sunshine stripes and a waggy tail"
+        case .dog: "Floppy-eared ray of sunshine, always mid-wag"
+        case .bunny: "Lavender daydreamer with sky-high ears"
         }
+    }
+
+    /// Legacy raw values (`sprout`/`pebble`/`dew`) decode to the new animals
+    /// so existing users keep a pet instead of losing their preferences.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "cat", "sprout": self = .cat
+        case "dog", "pebble": self = .dog
+        case "bunny", "dew": self = .bunny
+        default:
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown BuiltInSpriteID '\(raw)'"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -83,14 +105,14 @@ public struct SpritePackVectorPalette: Codable, Sendable, Equatable {
     public var outlineHex: String
     public var tuftHex: String
     public var blushHex: String
-    public var bodyShape: String? // "drop", "pebble", "dew"
+    public var bodyShape: String? // "cat", "dog", "bunny" (legacy: "drop"→cat, "pebble"→dog, "dew"→bunny)
 
     public init(
         bodyHex: String,
         outlineHex: String,
         tuftHex: String,
         blushHex: String = "#FF949E",
-        bodyShape: String? = "drop"
+        bodyShape: String? = "cat"
     ) {
         self.bodyHex = bodyHex
         self.outlineHex = outlineHex

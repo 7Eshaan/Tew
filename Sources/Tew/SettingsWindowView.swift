@@ -31,6 +31,8 @@ struct SettingsWindowView: View {
     @State private var hookErrorMessage: String?
 
     var body: some View {
+        ZStack {
+        TewBackground()
         VStack(spacing: 0) {
             Picker("", selection: $selectedTab) {
                 ForEach(SettingsTab.allCases) { tab in
@@ -100,6 +102,8 @@ struct SettingsWindowView: View {
             .padding(.vertical, 10)
         }
         .frame(width: 680)
+        }
+        .preferredColorScheme(.dark)
     }
 
     // MARK: - Tab 1: Pet & Sprites
@@ -107,19 +111,16 @@ struct SettingsWindowView: View {
     private var customizationTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary, lineWidth: 1))
+                TewTile(radius: 20, fill: Color.white.opacity(0.05), stroke: Color.white.opacity(0.14)) {
                     PetLayerCanvasView(
                         coordinator: coordinator,
                         style: .fullColor,
-                        forcedDarkAppearance: nil,
+                        forcedDarkAppearance: true,
                         onTap: { coordinator.triggerPetted() }
                     )
                     .padding(8)
                 }
-                .frame(width: 210, height: 140)
+                .frame(width: 210, height: 132)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Name")
@@ -154,32 +155,27 @@ struct SettingsWindowView: View {
                         coordinator.preferences.selectedCustomSpriteID = nil
                         coordinator.preferences.selectedBuiltInSprite = sprite
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
+                        TewGridTile(isSelected: isSelected) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                PetLayerCanvasView(
+                                    coordinator: coordinator,
+                                    style: .fullColor,
+                                    forcedDarkAppearance: true,
+                                    forcedSelection: .builtIn(sprite)
+                                )
+                                .frame(height: 64)
                                 Text(sprite.displayName)
                                     .font(.callout.weight(.semibold))
-                                Spacer()
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(Color.accentColor)
-                                }
+                                    .foregroundStyle(.white)
+                                Text(sprite.tagline)
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.white.opacity(0.55))
+                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(2)
                             }
-                            Text(sprite.tagline)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(2)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .strokeBorder(isSelected ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: isSelected ? 1.5 : 1)
-                                )
-                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -197,7 +193,7 @@ struct SettingsWindowView: View {
                                 } label: {
                                     HStack {
                                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                            .foregroundStyle(isSelected ? Color.white : .secondary)
                                         Text(pack.manifest.name)
                                             .font(.callout.weight(.medium))
                                         Text("(\(pack.manifest.kind.rawValue))")
@@ -225,10 +221,10 @@ struct SettingsWindowView: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10)
                             .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                            .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.4))
+                            .foregroundStyle(isDropTargeted ? Color.white : Color.secondary.opacity(0.4))
                             .background(
                                 RoundedRectangle(cornerRadius: 10)
-                                    .fill(isDropTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
+                                    .fill(isDropTargeted ? Color.white.opacity(0.08) : Color.clear)
                             )
 
                         HStack(spacing: 12) {
@@ -256,7 +252,7 @@ struct SettingsWindowView: View {
                     }
 
                     if let msg = spriteManager.lastImportMessage {
-                        Text(msg).font(.caption).foregroundStyle(.green)
+                        Text(msg).font(.caption).foregroundStyle(.white)
                     }
                     if let err = spriteManager.lastImportError {
                         Text(err).font(.caption).foregroundStyle(.red)
@@ -284,8 +280,8 @@ struct SettingsWindowView: View {
                         .font(.caption.bold())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.orange.opacity(0.18)))
-                        .foregroundStyle(.orange)
+                        .background(Capsule().fill(Color.white.opacity(0.14)))
+                        .foregroundStyle(.white)
                 } else {
                     Text("Global mute shortcut: ⌃⌥M")
                         .font(.caption)
@@ -303,7 +299,7 @@ struct SettingsWindowView: View {
                             } label: {
                                 HStack {
                                     Image(systemName: coordinator.preferences.selectedSoundPack == pack ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(coordinator.preferences.selectedSoundPack == pack ? Color.accentColor : .secondary)
+                                        .foregroundStyle(coordinator.preferences.selectedSoundPack == pack ? Color.white : .secondary)
                                     Text(pack.displayName)
                                         .font(.callout.weight(.medium))
                                     if pack == .custom {
@@ -390,8 +386,8 @@ struct SettingsWindowView: View {
                                         .font(.caption2.bold())
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(Capsule().fill(installed ? Color.green.opacity(0.16) : Color.secondary.opacity(0.15)))
-                                        .foregroundStyle(installed ? .green : .secondary)
+                                        .background(Capsule().fill(installed ? Color.white.opacity(0.16) : Color.secondary.opacity(0.15)))
+                                        .foregroundStyle(installed ? .white : .secondary)
                                 }
                                 Text(configURL.path)
                                     .font(.caption2)
@@ -491,7 +487,7 @@ struct SettingsWindowView: View {
             }
 
             if let msg = hookStatusMessage {
-                Text(msg).font(.caption).foregroundStyle(.green)
+                Text(msg).font(.caption).foregroundStyle(.white)
             }
             if let err = hookErrorMessage {
                 Text(err).font(.caption).foregroundStyle(.red)
