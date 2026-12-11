@@ -394,7 +394,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func runSmokeVerification() async {
         coordinator.sleepTimeoutSeconds = 2.0
-        coordinator.manualWPM = 130.0
+        coordinator.manualKPM = 650.0
         coordinator.useManualSlider = true
         try? await Task.sleep(for: .seconds(2.0))
         let typingSnap = coordinator.snapshot
@@ -424,8 +424,8 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let asleepMem = coordinator.liveMemoryMB
 
         print(String(
-            format: "TYPING state=%@ wpm=%.1f cpu=%.3f%% mem=%.2fMB displayLink=%@",
-            typingSnap.state.rawValue, typingSnap.liveWPM, typingCPU, typingMem, String(typingDisplayLink)
+            format: "TYPING state=%@ kpm=%.1f cpu=%.3f%% mem=%.2fMB displayLink=%@",
+            typingSnap.state.rawValue, typingSnap.liveKPM, typingCPU, typingMem, String(typingDisplayLink)
         ))
         print(String(
             format: "ASLEEP state=%@ isFullyAsleep=%@ displayLink=%@ cpu=%.4f%% mem=%.2fMB",

@@ -14,11 +14,21 @@ final class MenuBarPetController: NSResponder {
     var onSleepNow: (() -> Void)?
     var onQuit: (() -> Void)?
 
-    private let wpmTextLayer = CATextLayer()
-    private var showWPMInMenuBar: Bool = false
-    private var lastDisplayedWPMText: String = ""
-
     private var appearanceObservation: NSKeyValueObservation?
+
+    // Optional all-time keystroke count shown beside the pet.
+    // Same styling as the capsule KPM (rounded bold), scaled for the menu bar.
+    private let keystrokeTextLayer = CATextLayer()
+    private let keystrokeFont: NSFont = {
+        let base = NSFont.systemFont(ofSize: 13, weight: .bold)
+        if let rounded = base.fontDescriptor.withDesign(.rounded) {
+            return NSFont(descriptor: rounded, size: 13) ?? base
+        }
+        return base
+    }()
+    private var showKeystrokeCount: Bool = false
+    private var lastKeystrokeText: String = "0"
+
     private var trackingArea: NSTrackingArea?
     private var hoverStrokeCount: Int = 0
     private var lastHoverTime: TimeInterval = 0
@@ -51,38 +61,43 @@ final class MenuBarPetController: NSResponder {
 
     func render(snapshot: PetRenderSnapshot) {
         renderer.render(snapshot: snapshot)
-        if showWPMInMenuBar {
-            let text: String
-            if snapshot.liveWPM >= 1.0 {
-                text = "\(Int(round(snapshot.liveWPM))) wpm"
-            } else {
-                text = "— wpm"
-            }
-            if text != lastDisplayedWPMText {
-                lastDisplayedWPMText = text
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                wpmTextLayer.string = text
-                CATransaction.commit()
-            }
-        }
     }
 
     func setSpriteSelection(_ selection: SpriteSelection) {
         renderer.setSpriteSelection(selection)
     }
 
-    func setShowWPMInMenuBar(_ enabled: Bool) {
-        guard showWPMInMenuBar != enabled else { return }
-        showWPMInMenuBar = enabled
-        statusItem.length = enabled ? 104 : 50
+    func setShowKeystrokeCount(_ enabled: Bool) {
+        guard showKeystrokeCount != enabled else { return }
+        showKeystrokeCount = enabled
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        wpmTextLayer.isHidden = !enabled
-        if !enabled {
-            lastDisplayedWPMText = ""
-        }
+        keystrokeTextLayer.isHidden = !enabled
         CATransaction.commit()
+        statusItem.length = enabled ? statusLength(for: lastKeystrokeText) : 50
+    }
+
+    func setKeystrokeCount(_ total: Int64) {
+        let text = total.formatted()
+        guard text != lastKeystrokeText else { return }
+        lastKeystrokeText = text
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        keystrokeTextLayer.string = text
+        keystrokeTextLayer.frame.size.width = textWidth(text) + 4
+        CATransaction.commit()
+        if showKeystrokeCount {
+            statusItem.length = statusLength(for: text)
+        }
+    }
+
+    private func textWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: keystrokeFont]).width)
+    }
+
+    private func statusLength(for text: String) -> CGFloat {
+        // Pet canvas occupies the first 50pt; count starts at x=54 with trailing padding.
+        54 + textWidth(text) + 10
     }
 
     func enterNativeSleep(reduceMotion: Bool) {
@@ -124,21 +139,22 @@ final class MenuBarPetController: NSResponder {
 
         if let hostLayer = button.layer {
             hostLayer.addSublayer(renderer.rootLayer)
-            wpmTextLayer.contentsScale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-            wpmTextLayer.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            wpmTextLayer.fontSize = 11
-            wpmTextLayer.alignmentMode = .left
-            wpmTextLayer.frame = CGRect(x: 52, y: 5, width: 48, height: 15)
-            wpmTextLayer.isHidden = true
-            hostLayer.addSublayer(wpmTextLayer)
+            keystrokeTextLayer.contentsScale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+            keystrokeTextLayer.font = keystrokeFont
+            keystrokeTextLayer.fontSize = 13
+            keystrokeTextLayer.alignmentMode = .left
+            keystrokeTextLayer.frame = CGRect(x: 54, y: 5, width: textWidth(lastKeystrokeText) + 4, height: 16)
+            keystrokeTextLayer.string = lastKeystrokeText
+            keystrokeTextLayer.isHidden = true
+            hostLayer.addSublayer(keystrokeTextLayer)
         }
 
-        updateWPMTextColor(for: button.effectiveAppearance)
+        updateKeystrokeTextColor(for: button.effectiveAppearance)
         renderer.applyAppearance(button.effectiveAppearance)
         appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] btn, _ in
             Task { @MainActor [weak self] in
                 self?.renderer.applyAppearance(btn.effectiveAppearance)
-                self?.updateWPMTextColor(for: btn.effectiveAppearance)
+                self?.updateKeystrokeTextColor(for: btn.effectiveAppearance)
             }
         }
 
@@ -204,11 +220,11 @@ final class MenuBarPetController: NSResponder {
     @objc private func menuSleep() { onSleepNow?() }
     @objc private func menuQuit() { onQuit?() }
 
-    private func updateWPMTextColor(for appearance: NSAppearance) {
+    private func updateKeystrokeTextColor(for appearance: NSAppearance) {
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        wpmTextLayer.foregroundColor = isDark
+        keystrokeTextLayer.foregroundColor = isDark
             ? NSColor(srgbRed: 1.0, green: 0.94, blue: 0.82, alpha: 0.95).cgColor
             : NSColor(srgbRed: 0.24, green: 0.16, blue: 0.12, alpha: 0.9).cgColor
         CATransaction.commit()

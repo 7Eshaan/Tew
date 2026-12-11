@@ -42,8 +42,9 @@ public enum IdleSubAction: Sendable, Equatable {
 
 public struct PetRenderSnapshot: Sendable, Equatable {
     public var state: PetState
-    public var liveWPM: Double
-    public var liveCPS: Double
+    /// Measured keystroke rate from the activity tracker (keys/sec × 60), or the preview slider value.
+    public var liveKPM: Double
+    public var liveKeysPerSecond: Double
     public var intensity: Double          // 0.0 ... 1.0+ continuous
     public var scaleX: Double
     public var scaleY: Double
@@ -75,8 +76,8 @@ public final class PetStateMachine: @unchecked Sendable {
     public var reduceMotion: Bool = false
     public var lowPowerMode: Bool = false
 
-    /// When non-nil, overrides live keyboard rate for the Animation Preview Window slider.
-    public var manualSliderWPM: Double? = nil
+    /// When non-nil, overrides the live keyboard rate (in KPM) for the Animation Preview Window slider.
+    public var manualSliderKPM: Double? = nil
 
     /// Current aggregate AI agent lifecycle state (only active when agent tracking is enabled).
     public var agentState: AgentLifecycleState = .idle {
@@ -95,7 +96,7 @@ public final class PetStateMachine: @unchecked Sendable {
     }
 
     public private(set) var state: PetState = .idle
-    public private(set) var rateTracker = TypingRateTracker()
+    public private(set) var activityTracker = TypingActivityTracker()
     public private(set) var motion = MotionIntegrator()
 
     private var lastStepTime: TimeInterval
@@ -144,19 +145,19 @@ public final class PetStateMachine: @unchecked Sendable {
 
     /// True when the pet is fully settled in `.sleeping` and app timers/displayLink can pause.
     public var isFullyAsleep: Bool {
-        state == .sleeping && sleepBlend > 0.99 && manualSliderWPM == nil && agentState == .idle
+        state == .sleeping && sleepBlend > 0.99 && manualSliderKPM == nil && agentState == .idle
     }
 
     public func recordKeyEvent(_ event: ReducedKeyEvent) {
         lastActivityTime = event.timestamp
         if state == .sleeping {
             wakeUp(at: event.timestamp, withInitialTap: event.category)
-            rateTracker.record(event)
+            activityTracker.record(event)
             return
         }
 
-        let isPB = rateTracker.record(event)
-        let intensity = min(1.3, rateTracker.smoothedCPS / 10.0)
+        activityTracker.record(event)
+        let intensity = min(1.3, activityTracker.smoothedKeysPerSecond / 10.0)
 
         switch event.category {
         case .leftHand:
@@ -171,10 +172,6 @@ public final class PetStateMachine: @unchecked Sendable {
             motion.triggerPawTap(isLeft: true, intensity: 0.45, tuning: tuning, reduceMotion: reduceMotion)
             motion.triggerPawTap(isLeft: false, intensity: 0.45, tuning: tuning, reduceMotion: reduceMotion)
         }
-
-        if isPB {
-            triggerNewPersonalBest(at: event.timestamp)
-        }
     }
 
     public func recordPermissionFreeCounterDelta(_ delta: UInt32, at now: TimeInterval) {
@@ -183,8 +180,8 @@ public final class PetStateMachine: @unchecked Sendable {
         if state == .sleeping {
             wakeUp(at: now, withInitialTap: .leftHand)
         }
-        let categories = rateTracker.recordCounterDelta(delta, at: now)
-        let intensity = min(1.2, rateTracker.smoothedCPS / 10.0)
+        let categories = activityTracker.recordCounterDelta(delta, at: now)
+        let intensity = min(1.2, activityTracker.smoothedKeysPerSecond / 10.0)
         if let last = categories.last {
             motion.triggerPawTap(isLeft: last == .leftHand, intensity: intensity, tuning: tuning, reduceMotion: reduceMotion)
         }
@@ -213,8 +210,8 @@ public final class PetStateMachine: @unchecked Sendable {
     }
 
     public func forceSleep(at now: TimeInterval) {
-        manualSliderWPM = nil
-        rateTracker.reset(at: now)
+        manualSliderKPM = nil
+        activityTracker.reset(at: now)
         timedOverlayKind = nil
         reachedFrenzyRecently = false
         lastActivityTime = now - sleepTimeoutSeconds - 1.0
@@ -238,31 +235,31 @@ public final class PetStateMachine: @unchecked Sendable {
         lastStepTime = now
         continuousPhase += dt
 
-        // 1. Determine live WPM/CPS (either live keyboard or preview slider)
-        let effectiveCPS: Double
-        let effectiveWPM: Double
-        if let sliderWPM = manualSliderWPM {
-            effectiveWPM = max(0, sliderWPM)
-            effectiveCPS = effectiveWPM / 12.0
-            if effectiveWPM > 0.5 {
+        // 1. Determine live KPM / keys-per-second (either live keyboard or preview slider)
+        let effectiveKPS: Double
+        let effectiveKPM: Double
+        if let sliderKPM = manualSliderKPM {
+            effectiveKPM = max(0, sliderKPM)
+            effectiveKPS = effectiveKPM / 60.0
+            if effectiveKPM > 5.0 {
                 lastActivityTime = now
                 if state == .sleeping {
                     wakeUp(at: now, withInitialTap: nil)
                 }
-                syntheticTapAccumulator += dt * effectiveCPS
+                syntheticTapAccumulator += dt * effectiveKPS
                 while syntheticTapAccumulator >= 1.0 {
                     syntheticTapAccumulator -= 1.0
                     syntheticPawLeft.toggle()
-                    let intensity = min(1.3, effectiveCPS / 10.0)
+                    let intensity = min(1.3, effectiveKPS / 10.0)
                     motion.triggerPawTap(isLeft: syntheticPawLeft, intensity: intensity, tuning: tuning, reduceMotion: reduceMotion)
                 }
             } else {
                 syntheticTapAccumulator = 0
             }
         } else {
-            rateTracker.step(dt: dt, at: now)
-            effectiveCPS = rateTracker.smoothedCPS
-            effectiveWPM = rateTracker.smoothedWPM
+            activityTracker.step(dt: dt, at: now)
+            effectiveKPS = activityTracker.smoothedKeysPerSecond
+            effectiveKPM = activityTracker.smoothedKPM
         }
 
         // 2. State transitions (smooth, priority-ordered)
@@ -280,18 +277,18 @@ public final class PetStateMachine: @unchecked Sendable {
         } else {
             timedOverlayKind = nil
 
-            if effectiveCPS >= 9.5 { // >= 114 WPM
+            if effectiveKPS >= 9.5 { // >= 570 KPM
                 reachedFrenzyRecently = true
                 frenzyPeakUntil = now + 4.0
                 if state != .frenzy { transition(to: .frenzy, at: now) }
-            } else if reachedFrenzyRecently && (now - lastActivityTime >= 0.45) && effectiveCPS < 2.2 {
+            } else if reachedFrenzyRecently && (now - lastActivityTime >= 0.45) && effectiveKPS < 2.2 {
                 reachedFrenzyRecently = false
                 timedOverlayKind = .winded
                 timedOverlayUntil = now + 2.6
                 transition(to: .winded, at: now)
-            } else if effectiveCPS >= 4.2 { // ~50 - 114 WPM
+            } else if effectiveKPS >= 4.2 { // >= 252 KPM
                 if state != .tappingFast { transition(to: .tappingFast, at: now) }
-            } else if effectiveCPS > 0.15 { // > ~2 WPM
+            } else if effectiveKPS > 0.15 { // > 9 KPM
                 if state != .tappingSlow { transition(to: .tappingSlow, at: now) }
             } else {
                 // Typing stopped or near 0 — check AI agent state before idle/sleep
@@ -313,7 +310,7 @@ public final class PetStateMachine: @unchecked Sendable {
                         laptopTapLeft.toggle()
                         motion.triggerPawTap(isLeft: laptopTapLeft, intensity: 0.35, tuning: tuning, reduceMotion: reduceMotion)
                     }
-                } else if now - lastActivityTime >= sleepTimeoutSeconds && manualSliderWPM == nil {
+                } else if now - lastActivityTime >= sleepTimeoutSeconds && manualSliderKPM == nil {
                     if state != .sleeping { transition(to: .sleeping, at: now) }
                 } else {
                     if state != .idle { transition(to: .idle, at: now) }
@@ -338,7 +335,7 @@ public final class PetStateMachine: @unchecked Sendable {
         updateIdleMicroActions(at: now, dt: dt)
 
         // 5. Target pose & spring step
-        let intensity = min(1.3, effectiveCPS / 10.0)
+        let intensity = min(1.3, effectiveKPS / 10.0)
         var targetScaleY = 1.0
         var targetOffsetY = 0.0
         var targetLean = 0.0
@@ -419,8 +416,8 @@ public final class PetStateMachine: @unchecked Sendable {
 
         return PetRenderSnapshot(
             state: state,
-            liveWPM: effectiveWPM,
-            liveCPS: effectiveCPS,
+            liveKPM: effectiveKPM,
+            liveKeysPerSecond: effectiveKPS,
             intensity: intensity,
             scaleX: sx,
             scaleY: sy,

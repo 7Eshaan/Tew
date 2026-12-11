@@ -97,9 +97,16 @@ final class InputMonitorService: ObservableObject {
     @Published private(set) var hasPermission: Bool = false
     @Published private(set) var mode: InputMode = .permissionFreeCounter
     @Published private(set) var keyEventsObserved: Int = 0
+    /// True only while the listen-only CGEventTap is running — the sole source
+    /// of precise keystroke counting. False in permission-free counter mode.
+    @Published private(set) var isCountingActive: Bool = false
 
     var onKeyEvent: ((ReducedKeyEvent) -> Void)?
+    /// Precise (tap-delivered) keystroke observations for the keystroke counter.
+    var onCountingEvent: ((KeystrokeObservation) -> Void)?
     var onCounterDelta: ((UInt32) -> Void)?
+
+    private var nextCountingSequence: UInt64 = 0
 
     private var tapPort: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -277,6 +284,14 @@ final class InputMonitorService: ObservableObject {
         hasPermission = true
         mode = .eventTapActive
         counterPoller.stop()
+        syncCountingActive()
+    }
+
+    private func syncCountingActive() {
+        let active = tapPort != nil
+        if isCountingActive != active {
+            isCountingActive = active
+        }
     }
 
     private func teardownTap() {
@@ -292,6 +307,7 @@ final class InputMonitorService: ObservableObject {
             CFMachPortInvalidate(port)
             tapPort = nil
         }
+        syncCountingActive()
     }
 
     private nonisolated static func spawnTapThread(source: CFRunLoopSource) -> (Thread, CFRunLoop)? {
@@ -336,19 +352,31 @@ final class InputMonitorService: ObservableObject {
         onCounterDelta?(delta)
     }
 
-    private func handleTapKeyEvent(_ event: ReducedKeyEvent) {
+    private func handleTapKeyEvent(_ event: ReducedKeyEvent, isRepeat: Bool) {
         keyEventsObserved += 1
+        nextCountingSequence &+= 1
+        let observation = KeystrokeObservation(
+            kind: .keyDown,
+            timestamp: Date().timeIntervalSince1970,
+            isRepeat: isRepeat,
+            sequence: nextCountingSequence
+        )
         onKeyEvent?(event)
+        onCountingEvent?(observation)
     }
 
     private func handleTapDisabled(byUserInput: Bool) {
-        if byUserInput {
+        let interruption: EventTapInterruption = byUserInput ? .disabledByUserInput : .timeout
+        switch KeystrokeTapRecovery.action(for: interruption) {
+        case .tearDownTap:
             teardownTap()
             hasPermission = CGPreflightListenEventAccess()
             mode = .revokedFallback
             ensureCounterTimer(sleeping: isSleeping)
-        } else if let port = tapPort {
-            CGEvent.tapEnable(tap: port, enable: true)
+        case .reEnableTap:
+            if let port = tapPort {
+                CGEvent.tapEnable(tap: port, enable: true)
+            }
         }
     }
 
@@ -371,6 +399,10 @@ final class InputMonitorService: ObservableObject {
         }
 
         if type == .keyDown {
+            // The tap mask subscribes to keyDown only: key-up and modifier-only
+            // (flagsChanged) events never reach this callback, and key repeats
+            // are delivered as keyDown events flagged autorepeat.
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
             let hasShortcut = flags.contains(.maskCommand) || flags.contains(.maskControl)
@@ -379,7 +411,7 @@ final class InputMonitorService: ObservableObject {
             let reduced = ReducedKeyEvent(timestamp: timestamp, category: category)
 
             Task { @MainActor in
-                service.handleTapKeyEvent(reduced)
+                service.handleTapKeyEvent(reduced, isRepeat: isRepeat)
             }
         }
 

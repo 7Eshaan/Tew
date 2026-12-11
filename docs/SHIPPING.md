@@ -34,7 +34,7 @@ This builds universal (`arm64` + `x86_64`) ad-hoc signed `build/Tew.app`, create
 - Update [appcast.xml](../appcast.xml) with the new version and push to `main`.
 
 ### Trade-offs to Know About $0 Ad-Hoc Signing
-1. **Input Monitoring across updates:** With ad-hoc signing (`codesign --sign -`), macOS identifies the app by its binary hash. Tew's **permission-free mode** works seamlessly across updates with zero prompts; if a user enabled optional **Input Monitoring** for exact WPM/paws, macOS will ask them to re-toggle it after an update.
+1. **Input Monitoring across updates:** With ad-hoc signing (`codesign --sign -`), macOS identifies the app by its binary hash. Tew's **permission-free mode** works seamlessly across updates with zero prompts; if a user enabled optional **Input Monitoring** for precise keystroke counting/paws, macOS will ask them to re-toggle it after an update.
 2. **Launch at Login:** Because `SMAppService.mainApp` rejects ad-hoc signatures, Tew automatically falls back to a standard `~/Library/LaunchAgents/com.tew.app.plist` so Launch at Login still works for free.
 
 ---

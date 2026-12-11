@@ -122,7 +122,7 @@ struct OnboardingWindowView: View {
                     icon: "sparkles",
                     color: .blue,
                     title: "Optional: Input Monitoring",
-                    detail: "Unlocks left/right paw animation, exact WPM, bursts & streaks. Tew reduces each key to a timestamp + hand side, then discards it."
+                    detail: "Unlocks left/right paw animation and precise keystroke counting (all-time total, live KPM, best burst & streaks). Tew reduces each key to a timestamp + hand side, then discards it — only aggregate counts are ever stored."
                 )
             }
             .padding(12)
@@ -157,7 +157,7 @@ struct OnboardingWindowView: View {
                 }
             } else if inputMonitor.mode == .needsRelaunch {
                 HStack {
-                    Text("Permission updated — relaunch Tew to start exact WPM tracking.")
+                    Text("Permission updated — relaunch Tew to start counting keystrokes.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Button("Relaunch") {

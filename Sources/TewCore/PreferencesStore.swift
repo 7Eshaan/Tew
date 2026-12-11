@@ -2,7 +2,7 @@ import Foundation
 
 public struct TewPreferences: Codable, Sendable, Equatable {
     public var petName: String = "Tew"
-    public var showWPMInMenuBar: Bool = false
+    public var showKeystrokeCountInMenuBar: Bool = false
     public var agentTrackingEnabled: Bool = false
     public var sleepTimeoutSeconds: TimeInterval = 120.0
 
@@ -13,7 +13,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
 
     public init(
         petName: String = "Tew",
-        showWPMInMenuBar: Bool = false,
+        showKeystrokeCountInMenuBar: Bool = false,
         agentTrackingEnabled: Bool = false,
         sleepTimeoutSeconds: TimeInterval = 120.0,
         selectedBuiltInSprite: BuiltInSpriteID = .cat,
@@ -21,7 +21,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         hasCompletedOnboarding: Bool = false
     ) {
         self.petName = petName
-        self.showWPMInMenuBar = showWPMInMenuBar
+        self.showKeystrokeCountInMenuBar = showKeystrokeCountInMenuBar
         self.agentTrackingEnabled = agentTrackingEnabled
         self.sleepTimeoutSeconds = sleepTimeoutSeconds
         self.selectedBuiltInSprite = selectedBuiltInSprite
@@ -32,7 +32,7 @@ public struct TewPreferences: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         petName = try c.decodeIfPresent(String.self, forKey: .petName) ?? "Tew"
-        showWPMInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showWPMInMenuBar) ?? false
+        showKeystrokeCountInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showKeystrokeCountInMenuBar) ?? false
         agentTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentTrackingEnabled) ?? false
         sleepTimeoutSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .sleepTimeoutSeconds) ?? 120.0
         selectedBuiltInSprite = try c.decodeIfPresent(BuiltInSpriteID.self, forKey: .selectedBuiltInSprite) ?? .cat
@@ -66,17 +66,21 @@ public enum TewStorage {
         appSupportDirectory().appendingPathComponent("tew-hook")
     }
 
-    public static func loadStats(from directory: URL? = nil) -> PersistedTypingStats {
-        let url = (directory ?? appSupportDirectory()).appendingPathComponent("stats.json")
+    /// Loads aggregate keystroke counts. Also purges the obsolete legacy
+    /// typing-stats file from the pre-keystroke-counter era, if present.
+    public static func loadKeystrokeStats(from directory: URL? = nil) -> PersistedKeystrokeStats {
+        let dir = directory ?? appSupportDirectory()
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("stats.json"))
+        let url = dir.appendingPathComponent("keystroke_stats.json")
         guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(PersistedTypingStats.self, from: data) else {
-            return PersistedTypingStats()
+              let decoded = try? JSONDecoder().decode(PersistedKeystrokeStats.self, from: data) else {
+            return PersistedKeystrokeStats()
         }
         return decoded
     }
 
-    public static func saveStats(_ stats: PersistedTypingStats, to directory: URL? = nil) {
-        let url = (directory ?? appSupportDirectory()).appendingPathComponent("stats.json")
+    public static func saveKeystrokeStats(_ stats: PersistedKeystrokeStats, to directory: URL? = nil) {
+        let url = (directory ?? appSupportDirectory()).appendingPathComponent("keystroke_stats.json")
         guard let data = try? JSONEncoder().encode(stats) else { return }
         try? data.write(to: url, options: .atomic)
     }

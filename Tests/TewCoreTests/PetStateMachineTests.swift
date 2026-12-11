@@ -24,9 +24,10 @@ struct PetStateMachineTests {
             _ = sm.step(at: t)
         }
         #expect(sm.state == .tappingSlow)
-        let slowWPM = sm.rateTracker.smoothedWPM
-        #expect(slowWPM > 15.0)
-        #expect(slowWPM < 55.0)
+        let slowKPS = sm.activityTracker.smoothedKeysPerSecond
+        #expect(slowKPS > 1.5)
+        #expect(slowKPS < 5.0)
+        #expect(abs(sm.activityTracker.smoothedKPM - slowKPS * 60.0) < 0.001)
 
         for i in 0..<25 {
             t += 0.14
@@ -83,7 +84,7 @@ struct PetStateMachineTests {
         sm.recordPermissionFreeCounterDelta(4, at: 11.0)
         let snap = sm.step(at: 11.016)
         #expect(snap.state == .waking)
-        #expect(snap.liveCPS > 0.0)
+        #expect(snap.liveKeysPerSecond > 0.0)
     }
 
     @Test("Reduce motion suppresses elastic tuft oscillation")
@@ -96,13 +97,13 @@ struct PetStateMachineTests {
         #expect(abs(snap.scaleY - 1.0) < 0.001)
     }
 
-    @Test("Shortcuts excluded from typing rate")
-    func shortcutsExcludedFromTypingRate() {
-        var tracker = TypingRateTracker()
+    @Test("Shortcuts excluded from activity rate")
+    func shortcutsExcludedFromActivityRate() {
+        var tracker = TypingActivityTracker()
         for i in 0..<20 {
             tracker.record(ReducedKeyEvent(timestamp: Double(i) * 0.05, category: .shortcut))
             tracker.step(dt: 0.05, at: Double(i) * 0.05)
         }
-        #expect(tracker.smoothedCPS < 0.0001)
+        #expect(tracker.smoothedKeysPerSecond < 0.0001)
     }
 }

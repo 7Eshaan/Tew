@@ -148,7 +148,7 @@ public final class AgentSessionTracker: @unchecked Sendable {
             overall = .idle
         }
 
-        let dayKey = TypingStatsEngine.dayKey(for: Date(timeIntervalSince1970: now), calendar: calendar)
+        let dayKey = KeystrokeCounter.dayKey(for: Date(timeIntervalSince1970: now), calendar: calendar)
         return AgentActivitySnapshot(
             overallState: overall,
             activeSessions: sorted,
@@ -166,7 +166,7 @@ public final class AgentSessionTracker: @unchecked Sendable {
         let delta = min(now - prev, 60.0)
         // Credit time if at least one session is actively working or waiting
         if sessions.values.contains(where: { $0.state == .working || $0.state == .needsYou }) {
-            let dayKey = TypingStatsEngine.dayKey(for: Date(timeIntervalSince1970: now), calendar: calendar)
+            let dayKey = KeystrokeCounter.dayKey(for: Date(timeIntervalSince1970: now), calendar: calendar)
             accumulatedSecondsByDay[dayKey, default: 0] += delta
         }
     }

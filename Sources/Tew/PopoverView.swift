@@ -2,7 +2,7 @@ import SwiftUI
 import TewCore
 
 /// Dynamic Island-style menu bar preview.
-/// Collapsed: a black capsule under the menu bar (pet · name · live WPM ·
+/// Collapsed: a black capsule under the menu bar (pet · name · live KPM ·
 /// quick toggles). Expanded: springs open into the full control panel.
 /// Monochrome throughout — colour belongs to the pet artwork only.
 struct PopoverView: View {
@@ -15,8 +15,9 @@ struct PopoverView: View {
     var onQuit: () -> Void
 
     @FocusState private var nameFieldFocused: Bool
+    @State private var confirmResetCounter: Bool = false
 
-    private var stats: TypingStatsSnapshot { coordinator.statsSnapshot }
+    private var stats: KeystrokeSnapshot { coordinator.keystrokeSnapshot }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -63,7 +64,7 @@ struct PopoverView: View {
             .frame(width: 52, height: 38)
             .help("Click to pet \(coordinator.preferences.petName)")
 
-            // Name + WPM area is one explicit button (no container tap gesture:
+            // Name + KPM area is one explicit button (no container tap gesture:
             // a gesture on the capsule fired alongside the icon buttons and
             // double-toggled the expand state).
             Button(action: toggleExpanded) {
@@ -89,19 +90,19 @@ struct PopoverView: View {
 
                     Spacer(minLength: 2)
 
-                    VStack(alignment: .trailing, spacing: 1) {
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text(stats.liveWPM.map { "\(Int(round($0)))" } ?? "—")
-                                .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(stats.liveWPM != nil ? TewTheme.textPrimary : TewTheme.textTertiary)
-                            Text("WPM")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(TewTheme.textTertiary)
-                        }
-                        SparklineView(values: stats.sparkline)
-                            .frame(width: 52, height: 13)
+                    // Capsule preview shows live KPM only — one line, never wrapped.
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(stats.liveKPM.map { "\(Int(round($0)))" } ?? "—")
+                            .font(.system(size: 18, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(stats.liveKPM != nil ? TewTheme.textPrimary : TewTheme.textTertiary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                        Text("KPM")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(TewTheme.textTertiary)
+                            .lineLimit(1)
                     }
-                    .frame(width: 58, alignment: .trailing)
+                    .frame(width: 78, alignment: .trailing)
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
@@ -161,8 +162,7 @@ struct PopoverView: View {
     private var expandedPanel: some View {
         VStack(spacing: 12) {
             headerSection
-            wpmCard
-            windowTilesRow
+            keystrokeCard
             summaryMetricsRow
 
             if coordinator.preferences.agentTrackingEnabled {
@@ -193,8 +193,8 @@ struct PopoverView: View {
         HStack(spacing: 12) {
             TewTile(
                 radius: 20,
-                stroke: stats.liveWPM != nil ? TewTheme.creme.opacity(0.55) : TewTheme.cardStroke,
-                strokeWidth: stats.liveWPM != nil ? 1.5 : 1
+                stroke: stats.liveKPM != nil ? TewTheme.creme.opacity(0.55) : TewTheme.cardStroke,
+                strokeWidth: stats.liveKPM != nil ? 1.5 : 1
             ) {
                 PetLayerCanvasView(
                     coordinator: coordinator,
@@ -242,9 +242,9 @@ struct PopoverView: View {
                 }
                 .padding(.horizontal, 7)
 
-                if !inputMonitor.hasPermission {
+                if !inputMonitor.isCountingActive {
                     HStack(spacing: 6) {
-                        Text(inputMonitor.mode == .needsRelaunch ? "Relaunch for stats" : "Counter mode")
+                        Text(inputMonitor.mode == .needsRelaunch ? "Relaunch to start counting" : "Counting inactive")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(TewTheme.textSecondary)
                         if inputMonitor.mode == .needsRelaunch {
@@ -253,7 +253,7 @@ struct PopoverView: View {
                                 .font(.caption2.weight(.semibold))
                                 .tint(TewTheme.accent)
                         } else {
-                            Button("Enable stats") { inputMonitor.requestInputMonitoring() }
+                            Button("Enable counting") { inputMonitor.requestInputMonitoring() }
                                 .buttonStyle(.link)
                                 .font(.caption2.weight(.semibold))
                                 .tint(TewTheme.accent)
@@ -277,83 +277,96 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Live WPM hero + sparkline
+    // MARK: - Keystroke total hero
 
-    private var wpmCard: some View {
+    private var keystrokeCard: some View {
         TewTile(radius: TewTheme.heroRadius) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
-                    if let live = stats.liveWPM {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text("\(Int(round(live)))")
-                                .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(TewTheme.textPrimary)
-                            Text("WPM live")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(TewTheme.textSecondary)
-                        }
-                    } else if stats.hasAnyActivity {
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text("Resting")
-                                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                                .foregroundStyle(TewTheme.textPrimary)
-                            Text("· ready to type")
-                                .font(.caption)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("KEYSTROKES")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(TewTheme.textTertiary)
+                        Text(stats.totalKeystrokes.formatted())
+                            .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(TewTheme.textPrimary)
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Text(stats.liveKPM.map { "\(Int(round($0)))" } ?? "—")
+                                .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(stats.liveKPM != nil ? TewTheme.textPrimary : TewTheme.textTertiary)
+                            Text("KPM")
+                                .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(TewTheme.textTertiary)
                         }
-                    } else {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Quiet keyboard")
-                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                .foregroundStyle(TewTheme.textPrimary)
-                            Text(inputMonitor.hasPermission
-                                 ? "Type anywhere to see your rhythm."
-                                 : "Pet reacts now; enable Input Monitoring for WPM.")
-                                .font(.caption2)
-                                .foregroundStyle(TewTheme.textSecondary)
-                        }
+                        Text(stats.countingActive ? "live rate" : "counting paused")
+                            .font(.caption2)
+                            .foregroundStyle(TewTheme.textTertiary)
                     }
-                    Spacer()
-                    Image(systemName: "keyboard")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(TewTheme.textTertiary)
                 }
 
-                SparklineView(values: stats.sparkline)
-                    .frame(height: 34)
+                Text(keystrokeStatusLine)
+                    .font(.caption)
+                    .foregroundStyle(TewTheme.textSecondary)
+
+                resetCounterRow
             }
             .padding(14)
         }
     }
 
-    // MARK: - Time-window tiles
-
-    private var windowTilesRow: some View {
-        HStack(spacing: 8) {
-            ForEach(TimeWindow.allCases) { window in
-                let isSelected = coordinator.selectedSparklineWindow == window
-                let avg = stats.average(for: window)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        coordinator.selectedSparklineWindow = window
-                    }
-                } label: {
-                    TewGridTile(isSelected: isSelected) {
-                        VStack(spacing: 2) {
-                            Text(avg.map { "\(Int(round($0)))" } ?? "—")
-                                .font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(avg == nil ? TewTheme.textTertiary : TewTheme.textPrimary)
-                            Text(window.rawValue)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(isSelected ? TewTheme.textPrimary : TewTheme.textSecondary)
-                        }
-                        .padding(.top, isSelected ? 18 : 9)
-                        .padding(.bottom, 9)
-                    }
+    @ViewBuilder
+    private var resetCounterRow: some View {
+        if confirmResetCounter {
+            HStack(spacing: 10) {
+                Text("Erase all keystroke counts?")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(TewTheme.textSecondary)
+                Spacer()
+                Button("Cancel") {
+                    confirmResetCounter = false
                 }
                 .buttonStyle(.plain)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(TewTheme.textSecondary)
+                Button("Reset", role: .destructive) {
+                    coordinator.resetKeystrokeCounter()
+                    confirmResetCounter = false
+                }
+                .buttonStyle(.plain)
+                .font(.caption2.weight(.bold))
+                .help("Reset the keystroke counter to zero")
+            }
+        } else {
+            HStack {
+                Spacer()
+                Button {
+                    confirmResetCounter = true
+                } label: {
+                    Label("Reset counter", systemImage: "arrow.counterclockwise")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(TewTheme.textTertiary)
+                .help("Reset all keystroke counts to zero")
             }
         }
+    }
+
+    private var keystrokeStatusLine: String {
+        if !stats.countingActive {
+            return stats.hasAnyActivity
+                ? "Counting paused — saved totals shown. Enable Input Monitoring to resume."
+                : "Counting inactive — enable Input Monitoring to count keystrokes."
+        }
+        if stats.keystrokesToday == 0 {
+            return "Counting is on — your keystrokes will appear here."
+        }
+        return "Today: \(stats.keystrokesToday.formatted()) · This session: \(stats.sessionKeystrokes.formatted())"
     }
 
     // MARK: - Keystrokes Today / Best Burst / Streak tiles
@@ -368,9 +381,9 @@ struct PopoverView: View {
             )
             metricTile(
                 icon: "bolt.fill",
-                title: "Best Burst",
-                value: stats.bestBurstWPM.map { "\(Int(round($0)))" } ?? "—",
-                valueIsDim: stats.bestBurstWPM == nil
+                title: "Burst KPM",
+                value: stats.bestBurstKPM.map { "\(Int(round($0)))" } ?? "—",
+                valueIsDim: stats.bestBurstKPM == nil
             )
             metricTile(
                 icon: "flame.fill",
@@ -474,8 +487,8 @@ struct PopoverView: View {
     private var togglesSection: some View {
         TewTile {
             VStack(spacing: 2) {
-                ToggleRow(icon: "gauge.with.dots.needle.33percent",
-                          title: "WPM in menu bar", isOn: $coordinator.preferences.showWPMInMenuBar)
+                ToggleRow(icon: "keyboard",
+                          title: "Keystrokes in menu bar", isOn: $coordinator.preferences.showKeystrokeCountInMenuBar)
                 Divider().overlay(TewTheme.creme.opacity(0.06))
                 ToggleRow(icon: "cpu",
                           title: "AI agent tracking", isOn: $coordinator.preferences.agentTrackingEnabled)
@@ -514,65 +527,6 @@ struct PopoverView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
                 .buttonStyle(.plain)
-        }
-    }
-}
-
-private struct SparklineView: View {
-    let values: [Double]
-
-    var body: some View {
-        GeometryReader { geo in
-            let maxVal = max(values.max() ?? 0, 20.0)
-            let hasValues = values.contains(where: { $0 > 0 })
-
-            if !hasValues {
-                ZStack {
-                    Path { p in
-                        let y = geo.size.height * 0.65
-                        p.move(to: CGPoint(x: 0, y: y))
-                        p.addLine(to: CGPoint(x: geo.size.width, y: y))
-                    }
-                    .stroke(TewTheme.creme.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                }
-            } else {
-                let points = normalizedPoints(size: geo.size, maxVal: maxVal)
-                ZStack {
-                    Path { path in
-                        guard let first = points.first, let last = points.last else { return }
-                        path.move(to: CGPoint(x: first.x, y: geo.size.height))
-                        path.addLine(to: first)
-                        for pt in points.dropFirst() {
-                            path.addLine(to: pt)
-                        }
-                        path.addLine(to: CGPoint(x: last.x, y: geo.size.height))
-                        path.closeSubpath()
-                    }
-                    .fill(TewTheme.creme.opacity(0.12))
-
-                    Path { path in
-                        guard let first = points.first else { return }
-                        path.move(to: first)
-                        for pt in points.dropFirst() {
-                            path.addLine(to: pt)
-                        }
-                    }
-                    .stroke(TewTheme.accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                }
-            }
-        }
-    }
-
-    private func normalizedPoints(size: CGSize, maxVal: Double) -> [CGPoint] {
-        guard values.count > 1 else { return [] }
-        let stepX = size.width / CGFloat(values.count - 1)
-        let padY: CGFloat = 3
-        let usableH = max(4, size.height - padY * 2)
-        return values.enumerated().map { idx, val in
-            let norm = min(1.0, max(0.0, val / maxVal))
-            let x = CGFloat(idx) * stepX
-            let y = size.height - padY - CGFloat(norm) * usableH
-            return CGPoint(x: x, y: y)
         }
     }
 }

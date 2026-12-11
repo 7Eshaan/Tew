@@ -111,7 +111,7 @@ struct AnimationPreviewWindowView: View {
 
                     HStack(spacing: 8) {
                         StatePill(state: coordinator.uiPetState)
-                        Text("\(coordinator.uiLiveWPM) WPM")
+                        Text("\(coordinator.uiLiveKPM) KPM")
                             .font(.caption.monospacedDigit().bold())
                             .foregroundStyle(.secondary)
                     }
@@ -151,7 +151,7 @@ struct AnimationPreviewWindowView: View {
                         Spacer()
 
                         Text(coordinator.useManualSlider
-                             ? String(format: "%.0f WPM (%.1f keys/s)", coordinator.manualWPM, coordinator.manualWPM / 12.0)
+                             ? String(format: "%.0f KPM (%.1f keys/s)", coordinator.manualKPM, coordinator.manualKPM / 60.0)
                              : "Live Keyboard (\(inputMonitor.mode.rawValue))")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -161,15 +161,15 @@ struct AnimationPreviewWindowView: View {
                         Text("0")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                        Slider(value: $coordinator.manualWPM, in: 0...160) {
+                        Slider(value: $coordinator.manualKPM, in: 0...800) {
                             Text("Typing Speed")
                         }
-                        .onChange(of: coordinator.manualWPM) { _, _ in
+                        .onChange(of: coordinator.manualKPM) { _, _ in
                             if !coordinator.useManualSlider {
                                 coordinator.useManualSlider = true
                             }
                         }
-                        Text("160 WPM")
+                        Text("800 KPM")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

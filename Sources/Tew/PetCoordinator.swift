@@ -9,7 +9,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     let inputMonitor = InputMonitorService()
     let menuBar = MenuBarPetController()
     let stateMachine: PetStateMachine
-    let statsEngine: TypingStatsEngine
+    let keystrokeCounter: KeystrokeCounter
     let hotkeyManager = GlobalHotkeyManager()
     let spriteManager = SpritePackManager()
     let agentSocket = AgentSocketServer()
@@ -19,13 +19,10 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     private(set) var snapshot: PetRenderSnapshot
     @Published private(set) var uiPetState: PetState
-    @Published private(set) var uiLiveWPM: Int
-    @Published var statsSnapshot: TypingStatsSnapshot
+    @Published private(set) var uiLiveKPM: Int
+    @Published var keystrokeSnapshot: KeystrokeSnapshot
     @Published var agentSnapshot: AgentActivitySnapshot
     @Published var installedAgentHooks: Set<AgentProvider> = []
-    @Published var selectedSparklineWindow: TimeWindow = .oneHour {
-        didSet { refreshStatsSnapshot() }
-    }
     @Published var preferences: TewPreferences {
         didSet {
             if !isEphemeral {
@@ -36,7 +33,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
     @Published var isPopoverOpen: Bool = false {
         didSet {
-            if isPopoverOpen { refreshStatsSnapshot() }
+            if isPopoverOpen { refreshKeystrokeSnapshot() }
         }
     }
     /// Dynamic Island expanded/collapsed state. Published on the coordinator
@@ -45,14 +42,14 @@ final class PetCoordinator: NSObject, ObservableObject {
     @Published var islandExpanded: Bool = false
     @Published var useManualSlider: Bool = false {
         didSet {
-            stateMachine.manualSliderWPM = useManualSlider ? manualWPM : nil
+            stateMachine.manualSliderKPM = useManualSlider ? manualKPM : nil
             if useManualSlider { ensureDisplayLinkRunning() }
         }
     }
-    @Published var manualWPM: Double = 48.0 {
+    @Published var manualKPM: Double = 240.0 {
         didSet {
             if useManualSlider {
-                stateMachine.manualSliderWPM = manualWPM
+                stateMachine.manualSliderKPM = manualKPM
                 ensureDisplayLinkRunning()
             }
         }
@@ -92,8 +89,9 @@ final class PetCoordinator: NSObject, ObservableObject {
     private var lastCpuNs: UInt64 = 0
     private var lastWallNs: UInt64 = 0
     private var metricsCounter: Int = 0
-    private var statsDirty: Bool = false
-    private var lastStatsPersistTime: TimeInterval = 0
+    private var keystrokeDirty: Bool = false
+    private var lastKeystrokePersistTime: TimeInterval = 0
+    private var countingActiveTask: Task<Void, Never>?
     private var agentSweepTimer: Timer?
 
     var effectiveReduceMotion: Bool {
@@ -113,22 +111,22 @@ final class PetCoordinator: NSObject, ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         let wallNow = Date().timeIntervalSince1970
         let prefs = ephemeral ? TewPreferences() : TewStorage.loadPreferences()
-        let persistedStats = ephemeral ? PersistedTypingStats() : TewStorage.loadStats()
+        let persistedKeystrokes = ephemeral ? PersistedKeystrokeStats() : TewStorage.loadKeystrokeStats()
         let persistedAgent = ephemeral ? [:] : TewStorage.loadAgentDailySeconds()
-        let engine = TypingStatsEngine(persisted: persistedStats)
+        let counter = KeystrokeCounter(persisted: persistedKeystrokes)
         let aTracker = AgentSessionTracker(persistedDailySeconds: persistedAgent)
         let sm = PetStateMachine(now: now, sleepTimeoutSeconds: prefs.sleepTimeoutSeconds)
 
         self.preferences = prefs
         self.sleepTimeoutSeconds = prefs.sleepTimeoutSeconds
-        self.statsEngine = engine
+        self.keystrokeCounter = counter
         self.agentTracker = aTracker
         self.stateMachine = sm
         let initialSnap = sm.step(at: now)
         self.snapshot = initialSnap
         self.uiPetState = initialSnap.state
-        self.uiLiveWPM = Int(round(initialSnap.liveWPM))
-        self.statsSnapshot = engine.snapshot(now: wallNow, liveSmoothedWPM: initialSnap.liveWPM)
+        self.uiLiveKPM = Int(round(initialSnap.liveKPM))
+        self.keystrokeSnapshot = counter.snapshot(at: wallNow)
         self.agentSnapshot = aTracker.snapshot(at: wallNow)
         super.init()
 
@@ -146,9 +144,11 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     func shutdown() {
         if !isEphemeral {
-            persistStatsIfDirty(force: true)
+            persistKeystrokeStatsIfDirty(force: true)
             TewStorage.saveAgentDailySeconds(agentTracker.exportDailySeconds())
         }
+        countingActiveTask?.cancel()
+        countingActiveTask = nil
         agentSweepTimer?.invalidate()
         agentSweepTimer = nil
         agentSocket.stop()
@@ -229,12 +229,25 @@ final class PetCoordinator: NSObject, ObservableObject {
         inputMonitor.onKeyEvent = { [weak self] event in
             guard let self else { return }
             self.stateMachine.recordKeyEvent(event)
-            let newBest = self.statsEngine.record(category: event.category, at: Date().timeIntervalSince1970)
-            self.statsDirty = true
-            if newBest {
-                self.stateMachine.triggerNewPersonalBest(at: event.timestamp)
-            }
             self.ensureDisplayLinkRunning()
+        }
+
+        // Precise counting: only tap-delivered observations reach the counter.
+        // The permission-free counter path below feeds pet animation only and
+        // is never presented as a keystroke count.
+        inputMonitor.onCountingEvent = { [weak self] observation in
+            guard let self else { return }
+            switch self.keystrokeCounter.ingest(observation) {
+            case .counted:
+                self.keystrokeDirty = true
+                self.menuBar.setKeystrokeCount(self.keystrokeCounter.currentTotalKeystrokes)
+            case .countedNewPersonalBest:
+                self.keystrokeDirty = true
+                self.menuBar.setKeystrokeCount(self.keystrokeCounter.currentTotalKeystrokes)
+                self.stateMachine.triggerNewPersonalBest(at: ProcessInfo.processInfo.systemUptime)
+            case .ignored:
+                break
+            }
         }
 
         inputMonitor.onCounterDelta = { [weak self] delta in
@@ -293,10 +306,28 @@ final class PetCoordinator: NSObject, ObservableObject {
                 self.applyMotionEnvironment()
             }
         }
+
+        countingActiveTask = Task { [weak self] in
+            guard let self else { return }
+            for await active in self.inputMonitor.$isCountingActive.values {
+                self.keystrokeCounter.setCountingActive(active)
+                self.refreshKeystrokeSnapshot()
+            }
+        }
+    }
+
+    /// Erases all keystroke counts and persists the zeroed state immediately.
+    func resetKeystrokeCounter() {
+        keystrokeCounter.reset()
+        keystrokeDirty = true
+        persistKeystrokeStatsIfDirty(force: true)
+        menuBar.setKeystrokeCount(keystrokeCounter.currentTotalKeystrokes)
+        refreshKeystrokeSnapshot()
     }
 
     private func syncPreferencesToSubsystems() {
-        menuBar.setShowWPMInMenuBar(preferences.showWPMInMenuBar)
+        menuBar.setShowKeystrokeCount(preferences.showKeystrokeCountInMenuBar)
+        menuBar.setKeystrokeCount(keystrokeCounter.currentTotalKeystrokes)
         stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
         if sleepTimeoutSeconds != preferences.sleepTimeoutSeconds {
             sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
@@ -444,9 +475,9 @@ final class PetCoordinator: NSObject, ObservableObject {
         if uiPetState != snap.state {
             uiPetState = snap.state
         }
-        let roundedWPM = Int(round(snap.liveWPM))
-        if uiLiveWPM != roundedWPM {
-            uiLiveWPM = roundedWPM
+        let roundedKPM = Int(round(snap.liveKPM))
+        if uiLiveKPM != roundedKPM {
+            uiLiveKPM = roundedKPM
         }
 
         menuBar.render(snapshot: snap)
@@ -458,36 +489,32 @@ final class PetCoordinator: NSObject, ObservableObject {
         if metricsCounter % 30 == 0 {
             sampleSelfProcessMetrics()
             if isPopoverOpen {
-                refreshStatsSnapshot()
+                refreshKeystrokeSnapshot()
                 if preferences.agentTrackingEnabled {
                     refreshAgentSnapshot()
                 }
             }
-            persistStatsIfDirty(force: false)
+            persistKeystrokeStatsIfDirty(force: false)
         }
 
         if stateMachine.isFullyAsleep {
-            persistStatsIfDirty(force: true)
+            persistKeystrokeStatsIfDirty(force: true)
             pauseDisplayLinkForSleep()
         }
     }
 
-    func refreshStatsSnapshot() {
+    func refreshKeystrokeSnapshot() {
         let wallNow = Date().timeIntervalSince1970
-        statsSnapshot = statsEngine.snapshot(
-            now: wallNow,
-            liveSmoothedWPM: snapshot.liveWPM,
-            selectedSparklineWindow: selectedSparklineWindow
-        )
+        keystrokeSnapshot = keystrokeCounter.snapshot(at: wallNow)
     }
 
-    private func persistStatsIfDirty(force: Bool) {
-        guard !isEphemeral, statsDirty else { return }
+    private func persistKeystrokeStatsIfDirty(force: Bool) {
+        guard !isEphemeral, keystrokeDirty else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard force || (now - lastStatsPersistTime >= 15.0) else { return }
-        statsDirty = false
-        lastStatsPersistTime = now
-        TewStorage.saveStats(statsEngine.exportPersisted())
+        guard force || (now - lastKeystrokePersistTime >= 15.0) else { return }
+        keystrokeDirty = false
+        lastKeystrokePersistTime = now
+        TewStorage.saveKeystrokeStats(keystrokeCounter.exportPersisted())
     }
 
     private func sampleSelfProcessMetrics() {

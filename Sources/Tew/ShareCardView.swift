@@ -10,14 +10,13 @@ struct ShareDayWindowView: View {
     @State private var isExporting: Bool = false
 
     private var cardData: ShareCardData {
-        let stats = coordinator.statsSnapshot
-        let avg = stats.average(for: .twentyFourHours) ?? stats.average(for: .oneHour) ?? stats.liveWPM
+        let stats = coordinator.keystrokeSnapshot
         return ShareCardData(
             petName: coordinator.preferences.petName,
             spriteSelection: coordinator.activeSpriteSelection,
-            averageWPM: avg,
-            peakWPM: stats.bestBurstWPM,
+            totalKeystrokes: stats.totalKeystrokes,
             keystrokesToday: stats.keystrokesToday,
+            bestBurstKPM: stats.bestBurstKPM,
             agentSecondsToday: coordinator.agentSnapshot.totalAgentSecondsToday,
             streakDays: stats.currentStreakDays,
             downloadURLString: "https://github.com/7Eshaan/Tew"

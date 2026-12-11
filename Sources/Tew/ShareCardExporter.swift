@@ -10,19 +10,19 @@ import UniformTypeIdentifiers
 struct ShareCardData: Sendable {
     let petName: String
     let spriteSelection: SpriteSelection
-    let averageWPM: Double?
-    let peakWPM: Double?
+    let totalKeystrokes: Int64
     let keystrokesToday: Int
+    let bestBurstKPM: Double?
     let agentSecondsToday: TimeInterval
     let streakDays: Int
     let downloadURLString: String
 
-    var formattedAvgWPM: String {
-        averageWPM.map { "\(Int(round($0)))" } ?? "—"
+    var formattedTotalKeystrokes: String {
+        totalKeystrokes.formatted()
     }
 
-    var formattedPeakWPM: String {
-        peakWPM.map { "\(Int(round($0)))" } ?? "—"
+    var formattedBurstKPM: String {
+        bestBurstKPM.map { "\(Int(round($0)))" } ?? "—"
     }
 
     var formattedKeystrokes: String {
@@ -42,14 +42,14 @@ struct ShareCardData: Sendable {
 
     var xPostDraftURL: URL? {
         var parts: [String] = []
-        if let avg = averageWPM {
-            parts.append("\(Int(round(avg))) WPM avg")
-        }
-        if let peak = peakWPM {
-            parts.append("\(Int(round(peak))) WPM peak")
-        }
         if keystrokesToday > 0 {
-            parts.append("\(keystrokesToday.formatted()) keystrokes")
+            parts.append("\(keystrokesToday.formatted()) keystrokes today")
+        }
+        if totalKeystrokes > 0 {
+            parts.append("\(totalKeystrokes.formatted()) total")
+        }
+        if let burst = bestBurstKPM {
+            parts.append("\(Int(round(burst))) KPM peak burst")
         }
         if agentSecondsToday >= 60 {
             parts.append("\(formattedAgentTime) with AI agents")
@@ -131,7 +131,7 @@ enum PetSnapshotRenderer {
         let renderer = PetLayerRenderer(size: size, scale: scale, style: .fullColor)
         renderer.setSpriteSelection(selection)
         let sm = PetStateMachine(now: 0)
-        sm.manualSliderWPM = 96.0
+        sm.manualSliderKPM = 480.0
 
         let pw = Int(size.width * scale)
         let ph = Int(size.height * scale)
@@ -207,7 +207,7 @@ enum PetSnapshotRenderer {
         let renderer = PetLayerRenderer(size: CGSize(width: 360, height: 240), scale: 2.0, style: .fullColor)
         renderer.setSpriteSelection(selection)
         let sm = PetStateMachine(now: 0)
-        sm.manualSliderWPM = 108.0
+        sm.manualSliderKPM = 540.0
         let cs = CGColorSpaceCreateDeviceRGB()
 
         for frameIdx in 0..<totalFrames {
@@ -305,9 +305,9 @@ struct ShareCardCanvas: View {
                 }
 
                 HStack(spacing: 12) {
-                    ShareStatBox(label: "Average WPM", value: data.formattedAvgWPM)
-                    ShareStatBox(label: "Peak WPM", value: data.formattedPeakWPM)
-                    ShareStatBox(label: "Keystrokes", value: data.formattedKeystrokes)
+                    ShareStatBox(label: "Keystrokes Today", value: data.formattedKeystrokes)
+                    ShareStatBox(label: "Total Keystrokes", value: data.formattedTotalKeystrokes)
+                    ShareStatBox(label: "Best Burst KPM", value: data.formattedBurstKPM)
                     ShareStatBox(label: "Agent Hours", value: data.formattedAgentTime)
                 }
 
