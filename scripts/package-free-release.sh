@@ -6,7 +6,7 @@ set -euo pipefail
 # and prints the SHA-256 hashes for GitHub Releases and your Homebrew tap.
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 
 "$ROOT_DIR/scripts/build-tew.sh"
 

@@ -12,17 +12,17 @@ On macOS 15+ (Sequoia and newer), browser-downloaded apps without paid Apple not
 ### 1. Build the Universal Release Artifacts (Free)
 ```bash
 chmod +x scripts/package-free-release.sh
-VERSION="0.1.0" ./scripts/package-free-release.sh
+VERSION="0.2.0" ./scripts/package-free-release.sh
 ```
-This builds universal (`arm64` + `x86_64`) ad-hoc signed `build/Tew.app`, creates `build/Tew-0.1.0.dmg` and `build/Tew-0.1.0.zip`, and prints their SHA-256 hashes.
+This builds universal (`arm64` + `x86_64`) ad-hoc signed `build/Tew.app`, creates `build/Tew-0.2.0.dmg` and `build/Tew-0.2.0.zip`, and prints their SHA-256 hashes.
 
 ### 2. Publish on GitHub Releases (Free)
-1. Tag and create a release (`v0.1.0`) on `https://github.com/7Eshaan/Tew/releases`.
-2. Upload `build/Tew-0.1.0.zip` and `build/Tew-0.1.0.dmg`.
+1. Tag and create a release (`v0.2.0`) on `https://github.com/7Eshaan/Tew/releases`.
+2. Upload `build/Tew-0.2.0.zip` and `build/Tew-0.2.0.dmg`.
 
 ### 3. Add the Cask to Your Homebrew Tap (`homebrew-tap`)
 1. Clone `https://github.com/7Eshaan/homebrew-tap`.
-2. Copy [packaging/homebrew/tew.rb](../packaging/homebrew/tew.rb) to `Casks/tew.rb` inside `homebrew-tap` (already set to the `Tew-0.1.0.zip` SHA-256), then commit and push.
+2. Copy [packaging/homebrew/tew.rb](../packaging/homebrew/tew.rb) to `Casks/tew.rb` inside `homebrew-tap` (already set to the `Tew-0.2.0.zip` SHA-256), then commit and push.
 3. Users install with one command:
    ```bash
    brew install --cask 7Eshaan/tap/tew

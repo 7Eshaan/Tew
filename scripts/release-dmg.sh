@@ -8,11 +8,11 @@ set -euo pipefail
 #   DEVELOPER_ID_IDENTITY="Developer ID Application: Your Name (TEAMID)"
 #   NOTARY_PROFILE="TewNotary"   (created via: xcrun notarytool store-credentials)
 # Optional:
-#   VERSION="0.1.0"
+#   VERSION="0.2.0"
 #   SPARKLE_PUBLIC_ED_KEY="..."
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 IDENTITY="${DEVELOPER_ID_IDENTITY:?Set DEVELOPER_ID_IDENTITY='Developer ID Application: Name (TEAMID)'}"
 NOTARY_PROFILE="${NOTARY_PROFILE:?Set NOTARY_PROFILE to your notarytool keychain profile}"
 

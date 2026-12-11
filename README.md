@@ -36,7 +36,7 @@ brew install --cask 7Eshaan/tap/tew
 ```
 
 ### Option 2: GitHub Releases (DMG)
-Download `Tew-0.1.0.dmg` from [Releases](https://github.com/7Eshaan/Tew/releases), drag `Tew.app` to `Applications`, and if macOS says it cannot verify the developer (since Tew is free & unnotarized), either:
+Download `Tew-0.2.0.dmg` from [Releases](https://github.com/7Eshaan/Tew/releases), drag `Tew.app` to `Applications`, and if macOS says it cannot verify the developer (since Tew is free & unnotarized), either:
 - Open **System Settings → Privacy & Security → Open Anyway**, or
 - Run `xattr -dr com.apple.quarantine /Applications/Tew.app`
 
