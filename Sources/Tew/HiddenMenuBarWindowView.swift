@@ -44,10 +44,10 @@ struct HiddenMenuBarWindowView: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
+                    .fill(TewTheme.creme.opacity(0.07))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                            .strokeBorder(TewTheme.creme.opacity(0.10), lineWidth: 1)
                     )
             )
 
@@ -69,6 +69,7 @@ struct HiddenMenuBarWindowView: View {
         }
         .frame(width: 440)
         .preferredColorScheme(.dark)
+        .tint(TewTheme.accent)
     }
 }
 

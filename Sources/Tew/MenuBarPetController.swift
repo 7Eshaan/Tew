@@ -25,10 +25,12 @@ final class MenuBarPetController: NSResponder {
     private var lastHoverX: CGFloat = 0
 
     override init() {
-        let item = NSStatusBar.system.statusItem(withLength: 36)
+        let item = NSStatusBar.system.statusItem(withLength: 50)
         self.statusItem = item
         let scale = item.button?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        self.renderer = PetLayerRenderer(size: CGSize(width: 36, height: 22), scale: scale, style: .menuBarAdaptive)
+        // Larger canvas + flipped geometry: the status button's layer
+        // renders unflipped contents upside-down relative to NSView hosts.
+        self.renderer = PetLayerRenderer(size: CGSize(width: 50, height: 26), scale: scale, style: .menuBarAdaptive, flipped: true)
         super.init()
 
         configureButton()
@@ -73,7 +75,7 @@ final class MenuBarPetController: NSResponder {
     func setShowWPMInMenuBar(_ enabled: Bool) {
         guard showWPMInMenuBar != enabled else { return }
         showWPMInMenuBar = enabled
-        statusItem.length = enabled ? 82 : 36
+        statusItem.length = enabled ? 104 : 50
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         wpmTextLayer.isHidden = !enabled
@@ -126,7 +128,7 @@ final class MenuBarPetController: NSResponder {
             wpmTextLayer.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             wpmTextLayer.fontSize = 11
             wpmTextLayer.alignmentMode = .left
-            wpmTextLayer.frame = CGRect(x: 34, y: 4, width: 46, height: 15)
+            wpmTextLayer.frame = CGRect(x: 52, y: 5, width: 48, height: 15)
             wpmTextLayer.isHidden = true
             hostLayer.addSublayer(wpmTextLayer)
         }
@@ -207,8 +209,8 @@ final class MenuBarPetController: NSResponder {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         wpmTextLayer.foregroundColor = isDark
-            ? NSColor.white.withAlphaComponent(0.9).cgColor
-            : NSColor.black.withAlphaComponent(0.85).cgColor
+            ? NSColor(srgbRed: 1.0, green: 0.94, blue: 0.82, alpha: 0.95).cgColor
+            : NSColor(srgbRed: 0.24, green: 0.16, blue: 0.12, alpha: 0.9).cgColor
         CATransaction.commit()
     }
 }

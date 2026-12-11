@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 
 enum SettingsTab: String, CaseIterable, Identifiable {
     case customization = "Pet & Sprites"
-    case sounds = "Sounds"
     case agents = "AI Agents"
     case motion = "Motion & Preview"
 
@@ -16,15 +15,12 @@ struct SettingsWindowView: View {
     @ObservedObject var coordinator: PetCoordinator
     @ObservedObject var inputMonitor: InputMonitorService
     @ObservedObject var spriteManager: SpritePackManager
-    @ObservedObject var micMonitor: MicActivityMonitor
-    @ObservedObject var soundEngine: SoundEngine
     @ObservedObject var loginService: LaunchAtLoginService
     @ObservedObject var updateChecker: UpdateChecker
     var onShowOnboarding: () -> Void
 
     @State private var selectedTab: SettingsTab = .customization
     @State private var isDropTargeted: Bool = false
-    @State private var soundImportError: String?
     @State private var pendingHookChange: HookConfigFileChange?
     @State private var pendingIsRemoval: Bool = false
     @State private var hookStatusMessage: String?
@@ -49,8 +45,6 @@ struct SettingsWindowView: View {
             switch selectedTab {
             case .customization:
                 customizationTab
-            case .sounds:
-                soundsTab
             case .agents:
                 agentsTab
             case .motion:
@@ -104,6 +98,7 @@ struct SettingsWindowView: View {
         .frame(width: 680)
         }
         .preferredColorScheme(.dark)
+        .tint(TewTheme.accent)
     }
 
     // MARK: - Tab 1: Pet & Sprites
@@ -111,7 +106,7 @@ struct SettingsWindowView: View {
     private var customizationTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
-                TewTile(radius: 20, fill: Color.white.opacity(0.05), stroke: Color.white.opacity(0.14)) {
+                TewTile(radius: 20, fill: TewTheme.creme.opacity(0.05), stroke: TewTheme.creme.opacity(0.14)) {
                     PetLayerCanvasView(
                         coordinator: coordinator,
                         style: .fullColor,
@@ -166,10 +161,10 @@ struct SettingsWindowView: View {
                                 .frame(height: 64)
                                 Text(sprite.displayName)
                                     .font(.callout.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(TewTheme.textPrimary)
                                 Text(sprite.tagline)
                                     .font(.caption2)
-                                    .foregroundStyle(Color.white.opacity(0.55))
+                                    .foregroundStyle(TewTheme.creme.opacity(0.55))
                                     .multilineTextAlignment(.leading)
                                     .lineLimit(2)
                             }
@@ -193,7 +188,7 @@ struct SettingsWindowView: View {
                                 } label: {
                                     HStack {
                                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(isSelected ? Color.white : .secondary)
+                                            .foregroundStyle(isSelected ? TewTheme.accent : .secondary)
                                         Text(pack.manifest.name)
                                             .font(.callout.weight(.medium))
                                         Text("(\(pack.manifest.kind.rawValue))")
@@ -221,10 +216,10 @@ struct SettingsWindowView: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 10)
                             .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                            .foregroundStyle(isDropTargeted ? Color.white : Color.secondary.opacity(0.4))
+                            .foregroundStyle(isDropTargeted ? TewTheme.accent : Color.secondary.opacity(0.4))
                             .background(
                                 RoundedRectangle(cornerRadius: 10)
-                                    .fill(isDropTargeted ? Color.white.opacity(0.08) : Color.clear)
+                                    .fill(isDropTargeted ? TewTheme.creme.opacity(0.08) : Color.clear)
                             )
 
                         HStack(spacing: 12) {
@@ -252,7 +247,7 @@ struct SettingsWindowView: View {
                     }
 
                     if let msg = spriteManager.lastImportMessage {
-                        Text(msg).font(.caption).foregroundStyle(.white)
+                        Text(msg).font(.caption).foregroundStyle(TewTheme.textPrimary)
                     }
                     if let err = spriteManager.lastImportError {
                         Text(err).font(.caption).foregroundStyle(.red)
@@ -264,100 +259,7 @@ struct SettingsWindowView: View {
         .padding(16)
     }
 
-    // MARK: - Tab 2: Sounds
-
-    private var soundsTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Toggle("Enable typing sounds", isOn: $coordinator.preferences.typingSoundsEnabled)
-                    .toggleStyle(.switch)
-                    .font(.headline)
-
-                Spacer()
-
-                if micMonitor.isMicrophoneInUse && coordinator.preferences.autoMuteWhenMicInUse {
-                    Label("Auto-muted (Mic in use)", systemImage: "mic.fill")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
-                        .foregroundStyle(.white)
-                } else {
-                    Text("Global mute shortcut: ⌃⌥M")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            GroupBox("Sound Packs (Low-Latency Preloaded Buffers)") {
-                VStack(spacing: 8) {
-                    ForEach(SoundPackID.allCases) { pack in
-                        HStack {
-                            Button {
-                                coordinator.preferences.selectedSoundPack = pack
-                                soundEngine.previewPack(pack)
-                            } label: {
-                                HStack {
-                                    Image(systemName: coordinator.preferences.selectedSoundPack == pack ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(coordinator.preferences.selectedSoundPack == pack ? Color.white : .secondary)
-                                    Text(pack.displayName)
-                                        .font(.callout.weight(.medium))
-                                    if pack == .custom {
-                                        Text(coordinator.preferences.customSoundFileName ?? "No file imported")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-
-                            Spacer()
-
-                            if pack == .custom {
-                                Button("Import Clip…") {
-                                    chooseCustomSoundFile()
-                                }
-                                .controlSize(.small)
-                            }
-
-                            Button("Preview") {
-                                soundEngine.previewPack(pack)
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-                .padding(6)
-            }
-
-            GroupBox("Playback & Privacy") {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Volume")
-                            .frame(width: 90, alignment: .leading)
-                        Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                        Slider(value: $coordinator.preferences.soundVolume, in: 0...1)
-                        Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
-                        Text("\(Int(round(coordinator.preferences.soundVolume * 100)))%")
-                            .font(.caption.monospacedDigit())
-                            .frame(width: 40, alignment: .trailing)
-                    }
-
-                    Toggle("Slight pitch variation per keystroke", isOn: $coordinator.preferences.pitchVariationEnabled)
-                    Toggle("Auto-mute automatically when microphone is in use", isOn: $coordinator.preferences.autoMuteWhenMicInUse)
-                }
-                .padding(6)
-            }
-
-            if let err = soundImportError {
-                Text(err).font(.caption).foregroundStyle(.red)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-    }
-
-    // MARK: - Tab 3: AI Agents
+    // MARK: - Tab 2: AI Agents
 
     private var agentsTab: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -386,7 +288,7 @@ struct SettingsWindowView: View {
                                         .font(.caption2.bold())
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(Capsule().fill(installed ? Color.white.opacity(0.16) : Color.secondary.opacity(0.15)))
+                                        .background(Capsule().fill(installed ? TewTheme.creme.opacity(0.16) : Color.secondary.opacity(0.15)))
                                         .foregroundStyle(installed ? .white : .secondary)
                                 }
                                 Text(configURL.path)
@@ -487,7 +389,7 @@ struct SettingsWindowView: View {
             }
 
             if let msg = hookStatusMessage {
-                Text(msg).font(.caption).foregroundStyle(.white)
+                Text(msg).font(.caption).foregroundStyle(TewTheme.textPrimary)
             }
             if let err = hookErrorMessage {
                 Text(err).font(.caption).foregroundStyle(.red)
@@ -564,23 +466,4 @@ struct SettingsWindowView: View {
         return true
     }
 
-    private func chooseCustomSoundFile() {
-        soundImportError = nil
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.audio]
-        panel.prompt = "Import Key Sound"
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let name = try soundEngine.importCustomSound(from: url)
-                coordinator.preferences.customSoundFileName = name
-                coordinator.preferences.selectedSoundPack = .custom
-                soundEngine.previewPack(.custom)
-            } catch {
-                soundImportError = error.localizedDescription
-            }
-        }
-    }
 }

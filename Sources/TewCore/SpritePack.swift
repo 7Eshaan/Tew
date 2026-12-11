@@ -46,26 +46,6 @@ public enum BuiltInSpriteID: String, CaseIterable, Codable, Sendable, Identifiab
     }
 }
 
-public enum SoundPackID: String, CaseIterable, Codable, Sendable, Identifiable {
-    case soft
-    case mechanical
-    case bubble
-    case wood
-    case custom
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .soft: "Soft"
-        case .mechanical: "Mechanical"
-        case .bubble: "Bubble"
-        case .wood: "Wood"
-        case .custom: "Custom"
-        }
-    }
-}
-
 public enum SpritePackKind: String, Codable, Sendable {
     case frames
     case vector

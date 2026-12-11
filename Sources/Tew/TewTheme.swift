@@ -1,24 +1,25 @@
 import SwiftUI
 
-/// Monochrome black-and-white design system.
-/// Pure black surfaces, white hairline borders, white type and accents.
-/// Colour lives only in the pet artwork itself.
+/// Black-and-crème design system.
+/// Pure black surfaces, warm crème hairlines/type/accents (yellow-leaning).
 enum TewTheme {
     static let backgroundDeep = Color(red: 0.02, green: 0.02, blue: 0.02)
     static let backgroundRaised = Color(red: 0.05, green: 0.05, blue: 0.05)
 
-    static let cardFill = Color.white.opacity(0.06)
-    static let cardFillStrong = Color.white.opacity(0.11)
-    static let cardStroke = Color.white.opacity(0.12)
-    static let cardStrokeBright = Color.white
+    /// Warm crème (yellowish) — the UI accent replacing white.
+    static let creme = Color(red: 1.00, green: 0.93, blue: 0.80)
+    /// Slightly deeper golden crème for selected/active accents.
+    static let accent = Color(red: 1.00, green: 0.89, blue: 0.64)
+    static let accentDim = creme.opacity(0.60)
 
-    static let textPrimary = Color.white
-    static let textSecondary = Color.white.opacity(0.55)
-    static let textTertiary = Color.white.opacity(0.32)
+    static let cardFill = creme.opacity(0.06)
+    static let cardFillStrong = creme.opacity(0.12)
+    static let cardStroke = creme.opacity(0.14)
+    static let cardStrokeBright = accent
 
-    /// The single UI accent: white.
-    static let accent = Color.white
-    static let accentDim = Color.white.opacity(0.60)
+    static let textPrimary = Color(red: 1.00, green: 0.96, blue: 0.87)
+    static let textSecondary = creme.opacity(0.55)
+    static let textTertiary = creme.opacity(0.32)
 
     static let tileRadius: CGFloat = 18
     static let heroRadius: CGFloat = 22
@@ -61,13 +62,13 @@ struct TewIconChip: View {
     var isActive: Bool = true
     var size: CGFloat = 34
 
-    private var tint: Color { isActive ? Color.white : TewTheme.textTertiary }
+    private var tint: Color { isActive ? TewTheme.textPrimary : TewTheme.textTertiary }
 
     var body: some View {
         ZStack {
             Circle()
-                .fill(Color.white.opacity(isActive ? 0.10 : 0.04))
-                .overlay(Circle().strokeBorder(Color.white.opacity(isActive ? 0.22 : 0.10), lineWidth: 1))
+                .fill(TewTheme.creme.opacity(isActive ? 0.10 : 0.04))
+                .overlay(Circle().strokeBorder(TewTheme.creme.opacity(isActive ? 0.24 : 0.10), lineWidth: 1))
             Image(systemName: systemImage)
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(tint)
@@ -87,7 +88,7 @@ struct TewGridTile<Content: View>: View {
             if isSelected {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(TewTheme.accent)
                     .background(Circle().fill(Color.black.opacity(0.45)))
                     .padding(5)
             }

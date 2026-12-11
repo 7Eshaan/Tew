@@ -62,6 +62,12 @@ final class PetLayerRenderer {
     private let rightPawLayer = CAShapeLayer()
     private let leftToeLayer = CAShapeLayer()
     private let rightToeLayer = CAShapeLayer()
+    private let leftPadLayer = CAShapeLayer()
+    private let rightPadLayer = CAShapeLayer()
+    private let leftBrowLayer = CAShapeLayer()
+    private let rightBrowLayer = CAShapeLayer()
+    private let deskHighlightLayer = CAShapeLayer()
+    private let deskShadowLayer = CAShapeLayer()
     private let leftPupilHighlight = CALayer()
     private let rightPupilHighlight = CALayer()
     private let leftPawBlur = CAShapeLayer()
@@ -76,12 +82,15 @@ final class PetLayerRenderer {
 
     private var nativeSleepAnimated = false
 
-    init(size: CGSize, scale: CGFloat, style: PetRenderStyle) {
+    init(size: CGSize, scale: CGFloat, style: PetRenderStyle, flipped: Bool = false) {
         self.canvasSize = size
         self.style = style
         self.rootLayer = CALayer()
         rootLayer.frame = CGRect(origin: .zero, size: size)
-        rootLayer.isGeometryFlipped = false
+        // NSStatusBarButton's layer flips sublayer contents vertically
+        // relative to NSView hosts; the menu-bar renderer opts into flipped
+        // geometry so the pet draws upright there (previews stay unflipped).
+        rootLayer.isGeometryFlipped = flipped
         rootLayer.contentsScale = scale
         isDarkAppearance = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
@@ -175,20 +184,32 @@ final class PetLayerRenderer {
             + CGFloat(snapshot.tuftAngle) * 0.30
         tailLayer.transform = CATransform3DMakeRotation(wag, 0, 0, 1)
 
-        // Bongo paw strikes: paws REST on the desk; a tap lifts the paw and
-        // the spring decay slaps it back down (press=1 at the hit instant).
-        let pawRaise = 1.6 * unit
-        let leftPawY = max(-0.5 * unit, CGFloat(snapshot.leftPawPress) * pawRaise)
-        leftPawLayer.transform = CATransform3DMakeTranslation(0, leftPawY, 0)
+        // Spud paw slams: paws rest ON the desk; press slams them down and
+        // flattens/widens them (pink pad shows), spring decay returns to rest.
+        func slamTransform(press: Double) -> CATransform3D {
+            let p = CGFloat(press)
+            var t = CATransform3DMakeTranslation(0, -p * 1.7 * unit, 0)
+            t = CATransform3DScale(t, 1.0 + p * 0.14, 1.0 - p * 0.18, 1)
+            return t
+        }
+        func padOpacity(press: Double) -> Float {
+            Float(min(1.0, max(0.0, (press - 0.45) * 2.2)))
+        }
+        leftPawLayer.transform = slamTransform(press: snapshot.leftPawPress)
+        leftPadLayer.opacity = padOpacity(press: snapshot.leftPawPress)
+        leftToeLayer.opacity = 1.0 - leftPadLayer.opacity * 0.85
         if snapshot.agentWaveAmount > 0.1 {
             let waveAngle = CGFloat(sin(snapshot.sparkPhase * 9.0) * 0.45 * snapshot.agentWaveAmount)
-            let liftUp = 2.0 * unit + CGFloat(snapshot.agentWaveAmount) * 4.2 * unit
+            let liftUp = 2.6 * unit + CGFloat(snapshot.agentWaveAmount) * 3.4 * unit
             var wt = CATransform3DMakeTranslation(CGFloat(snapshot.agentWaveAmount) * 1.2 * unit, liftUp, 0)
             wt = CATransform3DRotate(wt, waveAngle, 0, 0, 1)
             rightPawLayer.transform = wt
+            rightPadLayer.opacity = 0
+            rightToeLayer.opacity = 1
         } else {
-            let rightPawY = max(-0.5 * unit, CGFloat(snapshot.rightPawPress) * pawRaise)
-            rightPawLayer.transform = CATransform3DMakeTranslation(0, rightPawY, 0)
+            rightPawLayer.transform = slamTransform(press: snapshot.rightPawPress)
+            rightPadLayer.opacity = padOpacity(press: snapshot.rightPawPress)
+            rightToeLayer.opacity = 1.0 - rightPadLayer.opacity * 0.85
         }
 
         // Tiny laptop when AI agent is working
@@ -208,6 +229,10 @@ final class PetLayerRenderer {
         } else {
             amberDotLayer.opacity = 0
         }
+
+        // Determined brows during frenzy (Spud blazing expression)
+        leftBrowLayer.opacity = Float(snapshot.pawBlurAmount)
+        rightBrowLayer.opacity = Float(snapshot.pawBlurAmount)
 
         let blurAlpha = Float(snapshot.pawBlurAmount)
         leftPawBlur.opacity = blurAlpha * (0.45 + 0.55 * Float(abs(sin(snapshot.sparkPhase * 22.0))))
@@ -230,7 +255,7 @@ final class PetLayerRenderer {
         leftEyeContainer.transform = CATransform3DMakeScale(1, eyeScaleY, 1)
         rightEyeContainer.transform = CATransform3DMakeScale(1, eyeScaleY, 1)
 
-        let glanceShift = CGFloat(snapshot.eyeGlanceX) * 0.9 * unit
+        let glanceShift = CGFloat(snapshot.eyeGlanceX) * 0.45 * unit
         leftPupil.transform = CATransform3DMakeTranslation(glanceShift, 0, 0)
         rightPupil.transform = CATransform3DMakeTranslation(glanceShift, 0, 0)
 
@@ -243,7 +268,9 @@ final class PetLayerRenderer {
         blushLeftLayer.opacity = min(0.85, blushOpacity)
         blushRightLayer.opacity = min(0.85, blushOpacity)
 
-        let mouthOpen = max(snapshot.yawnAmount, snapshot.windedAmount * (0.55 + 0.35 * abs(sin(snapshot.sparkPhase * 7.0))))
+        let mouthOpen = max(snapshot.yawnAmount,
+                            snapshot.windedAmount * (0.55 + 0.35 * abs(sin(snapshot.sparkPhase * 7.0))),
+                            snapshot.pawBlurAmount * 0.6)
         mouthLayer.opacity = Float(min(1.0, mouthOpen * 1.3))
         let mScale = CGFloat(0.4 + 0.85 * mouthOpen)
         mouthLayer.transform = CATransform3DMakeScale(mScale, mScale, 1)
@@ -387,9 +414,13 @@ final class PetLayerRenderer {
         characterContainer.addSublayer(rightClosedEye)
         characterContainer.addSublayer(leftHappyEye)
         characterContainer.addSublayer(rightHappyEye)
+        characterContainer.addSublayer(leftBrowLayer)
+        characterContainer.addSublayer(rightBrowLayer)
 
         // Desk strip sits in front of the torso but behind the hammering paws
         rootLayer.addSublayer(deskLayer)
+        deskLayer.addSublayer(deskHighlightLayer)
+        rootLayer.addSublayer(deskShadowLayer)
         rootLayer.addSublayer(laptopScreenLayer)
         rootLayer.addSublayer(laptopBaseLayer)
         rootLayer.addSublayer(leftPawBlur)
@@ -398,6 +429,8 @@ final class PetLayerRenderer {
         rootLayer.addSublayer(rightPawLayer)
         leftPawLayer.addSublayer(leftToeLayer)
         rightPawLayer.addSublayer(rightToeLayer)
+        leftPawLayer.addSublayer(leftPadLayer)
+        rightPawLayer.addSublayer(rightPadLayer)
 
         characterContainer.addSublayer(sweatLayer)
         amberDotLayer.opacity = 0
@@ -436,7 +469,8 @@ final class PetLayerRenderer {
             leftHappyEye, rightHappyEye, leftPawLayer, rightPawLayer,
             leftPawBlur, rightPawBlur, sweatLayer,
             leftEarLayer, rightEarLayer, leftInnerEarLayer, rightInnerEarLayer,
-            tailLayer, noseLayer, markingLayer, whiskerLayer
+            tailLayer, noseLayer, markingLayer, whiskerLayer,
+            leftBrowLayer, rightBrowLayer, deskShadowLayer
         ]
         for l in vectorLayers {
             l.isHidden = isFramePack
@@ -483,88 +517,29 @@ final class PetLayerRenderer {
         switch shape {
         case .cat:
             bodyW = 21.0 * unit
-            bodyH = 11.8 * unit
+            bodyH = 13.2 * unit
         case .dog:
             bodyW = 22.0 * unit
-            bodyH = 12.6 * unit
+            bodyH = 13.8 * unit
         case .bunny:
             bodyW = 19.5 * unit
-            bodyH = 11.2 * unit
+            bodyH = 12.2 * unit
         }
 
         let bx = cx - bodyW * 0.5
-        let by = baseY + 1.7 * unit // head bottom edge
+        let by = baseY + 1.2 * unit // head bottom edge (chin tucks behind desk)
+        // Spud-style loaf head: wide rounded rectangle, same for every animal
+        // (species read through ears/features/palette, not head silhouette).
         let bodyPath = CGMutablePath()
-
-        switch shape {
-        case .cat:
-            bodyPath.move(to: CGPoint(x: bx + bodyW * 0.5, y: by + bodyH))
-            bodyPath.addCurve(
-                to: CGPoint(x: bx + bodyW, y: by + bodyH * 0.34),
-                control1: CGPoint(x: bx + bodyW * 0.88, y: by + bodyH),
-                control2: CGPoint(x: bx + bodyW, y: by + bodyH * 0.68)
-            )
-            bodyPath.addCurve(
-                to: CGPoint(x: bx + bodyW * 0.5, y: by),
-                control1: CGPoint(x: bx + bodyW, y: by + bodyH * 0.06),
-                control2: CGPoint(x: bx + bodyW * 0.78, y: by)
-            )
-            bodyPath.addCurve(
-                to: CGPoint(x: bx, y: by + bodyH * 0.34),
-                control1: CGPoint(x: bx + bodyW * 0.22, y: by),
-                control2: CGPoint(x: bx, y: by + bodyH * 0.06)
-            )
-            bodyPath.addCurve(
-                to: CGPoint(x: bx + bodyW * 0.5, y: by + bodyH),
-                control1: CGPoint(x: bx, y: by + bodyH * 0.68),
-                control2: CGPoint(x: bx + bodyW * 0.12, y: by + bodyH)
-            )
-            bodyPath.closeSubpath()
-
-        case .dog:
-            // Wide cozy puppy-cheek loaf
-            bodyPath.addRoundedRect(in: CGRect(x: bx, y: by, width: bodyW, height: bodyH), cornerWidth: bodyW * 0.44, cornerHeight: bodyH * 0.48)
-
-        case .bunny:
-            // Tall pear-shaped bunny body
-            bodyPath.move(to: CGPoint(x: cx, y: by + bodyH))
-            bodyPath.addCurve(
-                to: CGPoint(x: bx + bodyW, y: by + bodyH * 0.28),
-                control1: CGPoint(x: cx + bodyW * 0.38, y: by + bodyH),
-                control2: CGPoint(x: bx + bodyW, y: by + bodyH * 0.62)
-            )
-            bodyPath.addCurve(
-                to: CGPoint(x: cx, y: by),
-                control1: CGPoint(x: bx + bodyW, y: by + bodyH * 0.04),
-                control2: CGPoint(x: cx + bodyW * 0.25, y: by)
-            )
-            bodyPath.addCurve(
-                to: CGPoint(x: bx, y: by + bodyH * 0.28),
-                control1: CGPoint(x: cx - bodyW * 0.25, y: by),
-                control2: CGPoint(x: bx, y: by + bodyH * 0.04)
-            )
-            bodyPath.addCurve(
-                to: CGPoint(x: cx, y: by + bodyH),
-                control1: CGPoint(x: bx, y: by + bodyH * 0.62),
-                control2: CGPoint(x: cx - bodyW * 0.38, y: by + bodyH)
-            )
-            bodyPath.closeSubpath()
-        }
-        // Head path (bodyPath built above from head dims)
-        headLayer.path = bodyPath
-        headLayer.lineWidth = max(1.0, 1.1 * unit)
-
-        // Torso: small rounded shape from below the desk up behind the head
-        let torsoW = bodyW * 0.55
-        let torsoBottom = baseY - 0.6 * unit
-        let torsoTop = by + 3.5 * unit
-        let torsoPath = CGMutablePath()
-        torsoPath.addRoundedRect(
-            in: CGRect(x: cx - torsoW * 0.5, y: torsoBottom, width: torsoW, height: torsoTop - torsoBottom),
-            cornerWidth: torsoW * 0.32, cornerHeight: 2.2 * unit
+        bodyPath.addRoundedRect(
+            in: CGRect(x: bx, y: by, width: bodyW, height: bodyH),
+            cornerWidth: 6.0 * unit, cornerHeight: 6.0 * unit
         )
-        bodyLayer.path = torsoPath
-        bodyLayer.lineWidth = max(1.0, 1.1 * unit)
+        headLayer.path = bodyPath
+        headLayer.lineWidth = max(1.0, 1.15 * unit)
+
+        // No visible torso in the Spud composition (head behind desk only).
+        bodyLayer.path = CGMutablePath()
 
         // Crown / Tuft per sprite variant
         let tuftW = 8.0 * unit
@@ -617,6 +592,8 @@ final class PetLayerRenderer {
             tuftVeinLayer.isHidden = true
         }
 
+        // Spud has no forehead tuft — ears carry the spring lag instead.
+        tuftLayer.path = CGMutablePath()
         tuftVeinLayer.fillColor = nil
         tuftVeinLayer.lineWidth = max(0.7, 0.7 * unit)
         tuftVeinLayer.lineCap = .round
@@ -625,30 +602,36 @@ final class PetLayerRenderer {
         let headTopY = by + bodyH
         switch shape {
         case .cat:
-            // Pointy triangular ears, tips leaning outward
-            let earW = 7.5 * unit, earH = 5.6 * unit
-            let earPath = CGMutablePath()
-            earPath.move(to: CGPoint(x: earW * 0.08, y: 0))
-            earPath.addQuadCurve(to: CGPoint(x: earW * 0.52, y: earH), control: CGPoint(x: earW * 0.30, y: earH * 0.72))
-            earPath.addQuadCurve(to: CGPoint(x: earW * 0.92, y: 0), control: CGPoint(x: earW * 0.74, y: earH * 0.70))
-            earPath.closeSubpath()
-            let innerPath = CGMutablePath()
-            innerPath.move(to: CGPoint(x: earW * 0.30, y: earH * 0.16))
-            innerPath.addQuadCurve(to: CGPoint(x: earW * 0.52, y: earH * 0.74), control: CGPoint(x: earW * 0.42, y: earH * 0.52))
-            innerPath.addQuadCurve(to: CGPoint(x: earW * 0.72, y: earH * 0.16), control: CGPoint(x: earW * 0.62, y: earH * 0.50))
-            innerPath.closeSubpath()
+            // Spud triangle ears: wide base, tip near the outer edge, pink inner.
+            let earW = 6.4 * unit, earH = 7.4 * unit
             for (outer, inner, sign) in [(leftEarLayer, leftInnerEarLayer, CGFloat(-1)), (rightEarLayer, rightInnerEarLayer, CGFloat(1))] {
+                // Points are fractions (x from outer edge, y from base) mirrored per side.
+                func pt(_ fx: CGFloat, _ fy: CGFloat) -> CGPoint {
+                    let x = sign < 0 ? fx * earW : (1 - fx) * earW
+                    return CGPoint(x: x, y: fy * earH)
+                }
+                let earPath = CGMutablePath()
+                earPath.move(to: pt(0.0, 0.0))
+                earPath.addLine(to: pt(0.22, 1.0))
+                earPath.addLine(to: pt(1.0, 0.38))
+                earPath.closeSubpath()
+                let innerPath = CGMutablePath()
+                innerPath.move(to: pt(0.27, 0.18))
+                innerPath.addLine(to: pt(0.37, 0.75))
+                innerPath.addLine(to: pt(0.73, 0.35))
+                innerPath.closeSubpath()
                 outer.bounds = CGRect(x: 0, y: 0, width: earW, height: earH)
-                outer.anchorPoint = CGPoint(x: 0.5, y: 0.08)
-                outer.position = CGPoint(x: cx + sign * bodyW * 0.33, y: headTopY - 0.9 * unit)
+                outer.anchorPoint = CGPoint(x: 0.5, y: 0.45)
+                outer.position = CGPoint(x: cx + sign * 6.2 * unit, y: headTopY + 0.2 * unit)
                 outer.path = earPath
+                outer.lineJoin = .round
                 inner.bounds = outer.bounds
                 inner.anchorPoint = outer.anchorPoint
                 inner.position = outer.position
                 inner.path = innerPath
             }
-            leftEarBaseAngle = 0.20
-            rightEarBaseAngle = -0.20
+            leftEarBaseAngle = 0.06
+            rightEarBaseAngle = -0.06
 
             // Long tail curling up the right side
             tailLayer.bounds = CGRect(x: 0, y: 0, width: 9 * unit, height: 10 * unit)
@@ -713,7 +696,7 @@ final class PetLayerRenderer {
 
         case .bunny:
             // Long upright ears with rounded tips, leaning gently outward
-            let earW = 4.8 * unit, earH = 7.0 * unit
+            let earW = 4.8 * unit, earH = 6.4 * unit
             let earPath = CGMutablePath()
             earPath.move(to: CGPoint(x: earW * 0.5, y: 0))
             earPath.addCurve(
@@ -751,23 +734,26 @@ final class PetLayerRenderer {
             tailLayer.path = CGPath(ellipseIn: tailLayer.bounds, transform: nil)
         }
 
+        // No visible tail in the Spud composition (head behind desk only).
+        tailLayer.path = CGMutablePath()
+
         // Nose (sits just above the mouth)
-        let noseY = by + bodyH * 0.40
+        let noseY = by + bodyH * 0.36
         noseLayer.position = CGPoint(x: cx, y: noseY)
         switch shape {
         case .cat:
-            noseLayer.bounds = CGRect(x: 0, y: 0, width: 2.2 * unit, height: 1.5 * unit)
+            noseLayer.bounds = CGRect(x: 0, y: 0, width: 1.9 * unit, height: 1.3 * unit)
             let p = CGMutablePath()
-            p.move(to: CGPoint(x: 0, y: 2.2 * unit))
-            p.addLine(to: CGPoint(x: 1.1 * unit, y: 0.4 * unit))
-            p.addLine(to: CGPoint(x: 2.2 * unit, y: 2.2 * unit))
+            p.move(to: CGPoint(x: 0, y: 1.3 * unit))
+            p.addLine(to: CGPoint(x: 0.95 * unit, y: 0.1 * unit))
+            p.addLine(to: CGPoint(x: 1.9 * unit, y: 1.3 * unit))
             p.closeSubpath()
             noseLayer.path = p
         case .dog:
-            noseLayer.bounds = CGRect(x: 0, y: 0, width: 2.9 * unit, height: 2.0 * unit)
+            noseLayer.bounds = CGRect(x: 0, y: 0, width: 2.6 * unit, height: 1.8 * unit)
             noseLayer.path = CGPath(ellipseIn: noseLayer.bounds, transform: nil)
         case .bunny:
-            noseLayer.bounds = CGRect(x: 0, y: 0, width: 1.8 * unit, height: 1.3 * unit)
+            noseLayer.bounds = CGRect(x: 0, y: 0, width: 1.4 * unit, height: 1.0 * unit)
             noseLayer.path = CGPath(ellipseIn: noseLayer.bounds, transform: nil)
         }
 
@@ -777,50 +763,53 @@ final class PetLayerRenderer {
         markingLayer.lineWidth = max(0.9, 1.25 * unit)
         markingLayer.lineCap = .round
         let markingPath = CGMutablePath()
-        let markingEyeY = by + bodyH * 0.57
+        let markingEyeY = by + bodyH * 0.52
         switch shape {
         case .cat:
-            // Forehead stripes
-            for dx in [-2.0, 0.0, 2.0] {
+            // Forehead stripes (Spud: three short strokes near the top)
+            for dx in [-1.8, 0.0, 1.8] {
                 let x = cx + CGFloat(dx) * unit
-                markingPath.move(to: CGPoint(x: x, y: headTopY - 1.1 * unit))
-                markingPath.addLine(to: CGPoint(x: x, y: headTopY - 3.3 * unit))
+                markingPath.move(to: CGPoint(x: x, y: headTopY - 1.4 * unit))
+                markingPath.addLine(to: CGPoint(x: x, y: headTopY - 3.1 * unit))
             }
         case .dog:
             // Soft patch over the left eye
-            let spacing = 5.0 * unit
+            let spacing = 4.6 * unit
             markingPath.addEllipse(in: CGRect(
-                x: cx - spacing - 3.4 * unit,
-                y: markingEyeY - 2.6 * unit,
-                width: 6.8 * unit,
-                height: 5.8 * unit
+                x: cx - spacing - 3.0 * unit,
+                y: markingEyeY - 2.4 * unit,
+                width: 6.0 * unit,
+                height: 5.2 * unit
             ))
         case .bunny:
             break // clean lavender coat, no markings
         }
         markingLayer.path = markingPath
 
-        // Whiskers (cat only): fine lines fanning from beside the nose
+        // Whiskers (cat only, Spud-style): two short lines per side starting
+        // inside the head edge and splaying outward past it.
         whiskerLayer.bounds = CGRect(x: 0, y: 0, width: w, height: h)
         whiskerLayer.position = CGPoint(x: w * 0.5, y: h * 0.5)
-        whiskerLayer.lineWidth = max(0.6, 0.55 * unit)
+        whiskerLayer.lineWidth = max(0.6, 0.65 * unit)
         whiskerLayer.lineCap = .round
         let whiskerPath = CGMutablePath()
         if shape == .cat {
             for sign in [CGFloat(-1), CGFloat(1)] {
-                for dy in [-1.0, 0.0, 1.0] {
-                    whiskerPath.move(to: CGPoint(x: cx + sign * 1.8 * unit, y: noseY - 0.2 * unit + CGFloat(dy) * 0.55 * unit))
-                    whiskerPath.addLine(to: CGPoint(x: cx + sign * (bodyW * 0.40 + 2.6 * unit), y: noseY - 0.7 * unit + CGFloat(dy) * 1.6 * unit))
-                }
+                let startX = cx + sign * (bodyW * 0.5 - 1.9 * unit)
+                let endX = cx + sign * (bodyW * 0.5 + 2.7 * unit)
+                whiskerPath.move(to: CGPoint(x: startX, y: noseY + 0.4 * unit))
+                whiskerPath.addLine(to: CGPoint(x: endX, y: noseY + 1.2 * unit))
+                whiskerPath.move(to: CGPoint(x: startX, y: noseY - 1.1 * unit))
+                whiskerPath.addLine(to: CGPoint(x: endX, y: noseY - 2.0 * unit))
             }
         }
         whiskerLayer.path = whiskerPath
 
-        // Eyes (big bongo-style)
-        let eyeW = (shape == .dog ? 4.0 : 4.3) * unit
-        let eyeH = (shape == .dog ? 4.8 : 5.0) * unit
-        let eyeY = by + bodyH * 0.57
-        let eyeSpacing = (shape == .dog ? 5.0 : (shape == .bunny ? 4.2 : 4.6)) * unit
+        // Eyes (Spud bead eyes: small dark ovals with a tiny highlight)
+        let eyeW = (shape == .dog ? 2.0 : 1.9) * unit
+        let eyeH = (shape == .dog ? 3.2 : 3.0) * unit
+        let eyeY = by + bodyH * 0.52
+        let eyeSpacing = (shape == .dog ? 4.6 : 4.25) * unit
 
         leftEyeContainer.bounds = CGRect(x: 0, y: 0, width: eyeW, height: eyeH)
         leftEyeContainer.position = CGPoint(x: cx - eyeSpacing, y: eyeY)
@@ -831,18 +820,18 @@ final class PetLayerRenderer {
         leftEyeSclera.path = scleraPath
         rightEyeSclera.path = scleraPath
 
-        let pupilW = eyeW * 0.52
-        let pupilH = eyeH * 0.56
-        let pupilRect = CGRect(x: (eyeW - pupilW) * 0.5, y: (eyeH - pupilH) * 0.46, width: pupilW, height: pupilH)
+        let pupilW = eyeW * 0.88
+        let pupilH = eyeH * 0.92
+        let pupilRect = CGRect(x: (eyeW - pupilW) * 0.5, y: (eyeH - pupilH) * 0.5, width: pupilW, height: pupilH)
         let pupilPath = CGPath(ellipseIn: pupilRect, transform: nil)
         leftPupil.path = pupilPath
         rightPupil.path = pupilPath
 
         // Pupil highlights ride along with the pupil's glance transform
         for highlight in [leftPupilHighlight, rightPupilHighlight] {
-            let hlSize = pupilW * 0.34
+            let hlSize = pupilW * 0.30
             highlight.bounds = CGRect(x: 0, y: 0, width: hlSize, height: hlSize)
-            highlight.position = CGPoint(x: pupilRect.origin.x + pupilW * 0.64, y: pupilRect.origin.y + pupilH * 0.66)
+            highlight.position = CGPoint(x: pupilRect.origin.x + pupilW * 0.60, y: pupilRect.origin.y + pupilH * 0.62)
             highlight.cornerRadius = hlSize * 0.5
         }
 
@@ -878,22 +867,39 @@ final class PetLayerRenderer {
         rightHappyEye.lineWidth = max(1.2, 1.25 * unit)
         rightHappyEye.lineCap = .round
 
-        blushLeftLayer.path = CGPath(ellipseIn: CGRect(x: cx - eyeSpacing - 3.4 * unit, y: eyeY - 3.1 * unit, width: 3.2 * unit, height: 1.9 * unit), transform: nil)
-        blushRightLayer.path = CGPath(ellipseIn: CGRect(x: cx + eyeSpacing + 0.2 * unit, y: eyeY - 3.1 * unit, width: 3.2 * unit, height: 1.9 * unit), transform: nil)
+        // Determined brows (shown in frenzy): angled down toward the centre
+        let browL = CGMutablePath()
+        browL.move(to: CGPoint(x: cx - eyeSpacing - 2.0 * unit, y: eyeY + 2.7 * unit))
+        browL.addLine(to: CGPoint(x: cx - eyeSpacing + 1.8 * unit, y: eyeY + 1.7 * unit))
+        leftBrowLayer.path = browL
+        leftBrowLayer.fillColor = nil
+        leftBrowLayer.lineWidth = max(0.8, 0.9 * unit)
+        leftBrowLayer.lineCap = .round
+        let browR = CGMutablePath()
+        browR.move(to: CGPoint(x: cx + eyeSpacing + 2.0 * unit, y: eyeY + 2.7 * unit))
+        browR.addLine(to: CGPoint(x: cx + eyeSpacing - 1.8 * unit, y: eyeY + 1.7 * unit))
+        rightBrowLayer.path = browR
+        rightBrowLayer.fillColor = nil
+        rightBrowLayer.lineWidth = max(0.8, 0.9 * unit)
+        rightBrowLayer.lineCap = .round
 
-        let mouthR = 1.15 * unit
+        // Blush at the head edges (Spud)
+        blushLeftLayer.path = CGPath(ellipseIn: CGRect(x: bx + 0.7 * unit, y: by + bodyH * 0.38 - 0.8 * unit, width: 3.0 * unit, height: 1.6 * unit), transform: nil)
+        blushRightLayer.path = CGPath(ellipseIn: CGRect(x: bx + bodyW - 3.7 * unit, y: by + bodyH * 0.38 - 0.8 * unit, width: 3.0 * unit, height: 1.6 * unit), transform: nil)
+
+        let mouthR = 0.85 * unit
         mouthLayer.bounds = CGRect(x: 0, y: 0, width: mouthR * 2, height: mouthR * 2.2)
-        mouthLayer.position = CGPoint(x: cx, y: by + bodyH * 0.24)
+        mouthLayer.position = CGPoint(x: cx, y: by + bodyH * 0.27)
         mouthLayer.path = CGPath(ellipseIn: mouthLayer.bounds, transform: nil)
 
         // Resting smile arc under the nose
-        smileLayer.bounds = CGRect(x: 0, y: 0, width: 6.0 * unit, height: 3.2 * unit)
+        smileLayer.bounds = CGRect(x: 0, y: 0, width: 3.6 * unit, height: 2.0 * unit)
         smileLayer.position = CGPoint(x: cx, y: by + bodyH * 0.27)
         let smilePath = CGMutablePath()
-        smilePath.move(to: CGPoint(x: 6.0 * unit * 0.12, y: 3.2 * unit * 0.78))
+        smilePath.move(to: CGPoint(x: 3.6 * unit * 0.12, y: 2.0 * unit * 0.78))
         smilePath.addQuadCurve(
-            to: CGPoint(x: 6.0 * unit * 0.88, y: 3.2 * unit * 0.78),
-            control: CGPoint(x: 6.0 * unit * 0.5, y: 0)
+            to: CGPoint(x: 3.6 * unit * 0.88, y: 2.0 * unit * 0.78),
+            control: CGPoint(x: 3.6 * unit * 0.5, y: 0)
         )
         smileLayer.path = smilePath
         smileLayer.fillColor = nil
@@ -901,36 +907,49 @@ final class PetLayerRenderer {
         smileLayer.lineCap = .round
 
         // Desk strip the paws hammer (root layer: static while the head bounces)
-        deskLayer.bounds = CGRect(x: 0, y: 0, width: 31.0 * unit, height: 2.2 * unit)
-        deskLayer.position = CGPoint(x: cx, y: baseY + 0.9 * unit)
+        deskLayer.bounds = CGRect(x: 0, y: 0, width: 30.5 * unit, height: 2.3 * unit)
+        deskLayer.position = CGPoint(x: cx, y: baseY + 0.85 * unit)
         deskLayer.path = CGPath(
             roundedRect: deskLayer.bounds,
-            cornerWidth: 1.1 * unit, cornerHeight: 1.1 * unit, transform: nil
+            cornerWidth: 1.0 * unit, cornerHeight: 1.0 * unit, transform: nil
         )
         deskLayer.lineWidth = max(0.9, 1.0 * unit)
+        // Top-edge highlight line (child of the desk)
+        deskHighlightLayer.bounds = deskLayer.bounds
+        deskHighlightLayer.position = CGPoint(x: 30.5 * unit * 0.5, y: 2.3 * unit * 0.5)
+        let deskHighlightPath = CGMutablePath()
+        deskHighlightPath.move(to: CGPoint(x: 1.5 * unit, y: 1.65 * unit))
+        deskHighlightPath.addLine(to: CGPoint(x: 29.0 * unit, y: 1.65 * unit))
+        deskHighlightLayer.path = deskHighlightPath
+        deskHighlightLayer.fillColor = nil
+        deskHighlightLayer.lineWidth = max(0.7, 0.8 * unit)
+        // Soft head shadow cast on the desk top
+        deskShadowLayer.bounds = CGRect(x: 0, y: 0, width: bodyW * 0.85, height: 0.9 * unit)
+        deskShadowLayer.position = CGPoint(x: cx, y: baseY + 2.05 * unit)
+        deskShadowLayer.path = CGPath(ellipseIn: deskShadowLayer.bounds, transform: nil)
 
-        // Big front paws; position is the STRUCK resting point on the desk,
-        // render() raises them by (1-press) * pawRaise between hits.
-        let pawW = 8.0 * unit
-        let pawH = 4.6 * unit
-        let pawY = by + 1.9 * unit
-        let pawOffsetX = 7.2 * unit
+        // Close-set front paws resting ON the desk; render() slams them down
+        // (translate + flatten) on each keystroke like Spud's paw frames.
+        let pawW = 7.4 * unit
+        let pawH = 3.9 * unit
+        let pawY = baseY + 3.0 * unit
+        let pawOffsetX = 5.3 * unit
 
         leftPawLayer.bounds = CGRect(x: 0, y: 0, width: pawW, height: pawH)
         leftPawLayer.position = CGPoint(x: cx - pawOffsetX, y: pawY)
-        leftPawLayer.path = CGPath(roundedRect: leftPawLayer.bounds, cornerWidth: pawW * 0.42, cornerHeight: pawH * 0.46, transform: nil)
+        leftPawLayer.path = CGPath(ellipseIn: leftPawLayer.bounds, transform: nil)
         leftPawLayer.lineWidth = max(0.9, 1.0 * unit)
 
         rightPawLayer.bounds = CGRect(x: 0, y: 0, width: pawW, height: pawH)
         rightPawLayer.position = CGPoint(x: cx + pawOffsetX, y: pawY)
-        rightPawLayer.path = CGPath(roundedRect: rightPawLayer.bounds, cornerWidth: pawW * 0.42, cornerHeight: pawH * 0.46, transform: nil)
+        rightPawLayer.path = CGPath(ellipseIn: rightPawLayer.bounds, transform: nil)
         rightPawLayer.lineWidth = max(0.9, 1.0 * unit)
 
-        // Toe beans: two little separations near the top edge of each paw
+        // Toe separations on a resting paw (Spud: two short centre lines)
         let toePath = CGMutablePath()
-        for fx in [0.38, 0.62] {
-            toePath.move(to: CGPoint(x: pawW * CGFloat(fx), y: pawH * 0.52))
-            toePath.addLine(to: CGPoint(x: pawW * CGFloat(fx), y: pawH * 0.84))
+        for fx in [0.34, 0.66] {
+            toePath.move(to: CGPoint(x: pawW * CGFloat(fx), y: pawH * 0.30))
+            toePath.addLine(to: CGPoint(x: pawW * CGFloat(fx), y: pawH * 0.62))
         }
         for toe in [leftToeLayer, rightToeLayer] {
             toe.bounds = CGRect(x: 0, y: 0, width: pawW, height: pawH)
@@ -939,6 +958,13 @@ final class PetLayerRenderer {
             toe.fillColor = nil
             toe.lineWidth = max(0.7, 0.7 * unit)
             toe.lineCap = .round
+        }
+        // Pink pad revealed on a slam
+        for pad in [leftPadLayer, rightPadLayer] {
+            pad.bounds = CGRect(x: 0, y: 0, width: pawW * 0.62, height: pawH * 0.55)
+            pad.position = CGPoint(x: pawW * 0.5, y: pawH * 0.5)
+            pad.path = CGPath(ellipseIn: pad.bounds, transform: nil)
+            pad.opacity = 0
         }
 
         let blurArcL = CGMutablePath()
@@ -1022,149 +1048,86 @@ final class PetLayerRenderer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        switch style {
-        case .menuBarAdaptive:
-            let ink = isDark ? NSColor.white.cgColor : NSColor.black.withAlphaComponent(0.88).cgColor
-            let inverse = isDark ? NSColor.black.withAlphaComponent(0.9).cgColor : NSColor.white.cgColor
-            let halo = isDark ? NSColor.black.withAlphaComponent(0.35).cgColor : NSColor.white.withAlphaComponent(0.45).cgColor
-
-            bodyLayer.fillColor = ink
-            bodyLayer.strokeColor = halo
-            headLayer.fillColor = ink
-            headLayer.strokeColor = halo
-            deskLayer.fillColor = ink
-            deskLayer.strokeColor = halo
-            smileLayer.strokeColor = inverse.copy(alpha: 0.9)
-            leftToeLayer.strokeColor = inverse.copy(alpha: 0.8)
-            rightToeLayer.strokeColor = inverse.copy(alpha: 0.8)
-            leftPupilHighlight.backgroundColor = inverse
-            rightPupilHighlight.backgroundColor = inverse
-            tuftLayer.fillColor = ink
-            tuftLayer.strokeColor = halo
-            tuftLayer.lineWidth = max(0.8, bodyLayer.lineWidth * 0.65)
-            tuftVeinLayer.strokeColor = inverse
-
-            // Animal identity in template ink/inverse
-            for ear in [leftEarLayer, rightEarLayer] {
-                ear.fillColor = ink
-                ear.strokeColor = halo
-            }
-            for inner in [leftInnerEarLayer, rightInnerEarLayer] {
-                inner.fillColor = inverse.copy(alpha: 0.85)
-            }
-            noseLayer.fillColor = inverse
-            whiskerLayer.fillColor = nil
-            whiskerLayer.strokeColor = ink.copy(alpha: 0.85)
-            markingLayer.fillColor = inverse.copy(alpha: 0.55)
-            markingLayer.strokeColor = inverse.copy(alpha: 0.85)
-            if activeShapeVariant == .bunny {
-                tailLayer.fillColor = ink
-                tailLayer.strokeColor = halo
-            } else {
-                tailLayer.fillColor = nil
-                tailLayer.strokeColor = ink
-            }
-
-            leftEyeSclera.fillColor = inverse
-            rightEyeSclera.fillColor = inverse
-            leftPupil.fillColor = ink
-            rightPupil.fillColor = ink
-
-            leftClosedEye.strokeColor = inverse
-            rightClosedEye.strokeColor = inverse
-            leftHappyEye.strokeColor = inverse
-            rightHappyEye.strokeColor = inverse
-            mouthLayer.fillColor = inverse
-
-            blushLeftLayer.fillColor = NSColor.systemPink.withAlphaComponent(0.75).cgColor
-            blushRightLayer.fillColor = NSColor.systemPink.withAlphaComponent(0.75).cgColor
-
-            leftPawLayer.fillColor = ink
-            leftPawLayer.strokeColor = halo
-            rightPawLayer.fillColor = ink
-            rightPawLayer.strokeColor = halo
-            leftPawBlur.strokeColor = ink
-            rightPawBlur.strokeColor = ink
-
-            sweatLayer.fillColor = NSColor.systemCyan.cgColor
-            laptopBaseLayer.fillColor = ink
-            laptopBaseLayer.strokeColor = halo
-            laptopScreenLayer.fillColor = NSColor.systemTeal.withAlphaComponent(0.9).cgColor
-            laptopScreenLayer.strokeColor = ink
-            amberDotLayer.fillColor = NSColor.systemOrange.cgColor
-            amberDotLayer.strokeColor = halo
-            for z in zLayers { z.foregroundColor = ink }
-            for s in sparkLayers { s.fillColor = NSColor.systemYellow.cgColor }
-
-        case .fullColor:
-            let palette = resolveFullColorPalette()
-            bodyLayer.fillColor = palette.paw
-            bodyLayer.strokeColor = palette.outline
-            headLayer.fillColor = palette.body
-            headLayer.strokeColor = palette.outline
-            deskLayer.fillColor = NSColor(srgbRed: 0.32, green: 0.25, blue: 0.19, alpha: 1.0).cgColor
-            deskLayer.strokeColor = palette.outline
-            smileLayer.strokeColor = palette.outline.copy(alpha: 0.9)
-            leftToeLayer.strokeColor = palette.outline.copy(alpha: 0.75)
-            rightToeLayer.strokeColor = palette.outline.copy(alpha: 0.75)
-            leftPupilHighlight.backgroundColor = NSColor.white.cgColor
-            rightPupilHighlight.backgroundColor = NSColor.white.cgColor
-            tuftLayer.fillColor = palette.tuft
-            tuftLayer.strokeColor = palette.outline
-            tuftLayer.lineWidth = max(1.0, bodyLayer.lineWidth * 0.75)
-            tuftVeinLayer.strokeColor = palette.outline.copy(alpha: 0.55)
-
-            for ear in [leftEarLayer, rightEarLayer] {
-                ear.fillColor = palette.ear
-                ear.strokeColor = palette.outline
-            }
-            for inner in [leftInnerEarLayer, rightInnerEarLayer] {
-                inner.fillColor = palette.earInner
-            }
-            noseLayer.fillColor = palette.nose
-            whiskerLayer.fillColor = nil
-            whiskerLayer.strokeColor = palette.outline.copy(alpha: 0.80)
-            markingLayer.fillColor = palette.marking.copy(alpha: 0.55)
-            markingLayer.strokeColor = palette.marking.copy(alpha: 0.90)
-            if activeShapeVariant == .bunny {
-                tailLayer.fillColor = palette.ear
-                tailLayer.strokeColor = palette.outline
-            } else {
-                tailLayer.fillColor = nil
-                tailLayer.strokeColor = palette.ear
-            }
-
-            leftEyeSclera.fillColor = NSColor.white.cgColor
-            rightEyeSclera.fillColor = NSColor.white.cgColor
-            leftPupil.fillColor = palette.outline
-            rightPupil.fillColor = palette.outline
-
-            leftClosedEye.strokeColor = palette.outline
-            rightClosedEye.strokeColor = palette.outline
-            leftHappyEye.strokeColor = palette.outline
-            rightHappyEye.strokeColor = palette.outline
-            mouthLayer.fillColor = NSColor(srgbRed: 0.88, green: 0.42, blue: 0.45, alpha: 1.0).cgColor
-
-            blushLeftLayer.fillColor = palette.blush.copy(alpha: 0.65)
-            blushRightLayer.fillColor = palette.blush.copy(alpha: 0.65)
-
-            leftPawLayer.fillColor = palette.body
-            leftPawLayer.strokeColor = palette.outline
-            rightPawLayer.fillColor = palette.body
-            rightPawLayer.strokeColor = palette.outline
-            leftPawBlur.strokeColor = palette.outline.copy(alpha: 0.45)
-            rightPawBlur.strokeColor = palette.outline.copy(alpha: 0.45)
-
-            sweatLayer.fillColor = NSColor.systemTeal.cgColor
-            laptopBaseLayer.fillColor = NSColor(srgbRed: 0.78, green: 0.81, blue: 0.86, alpha: 1.0).cgColor
-            laptopBaseLayer.strokeColor = palette.outline
-            laptopScreenLayer.fillColor = NSColor(srgbRed: 0.25, green: 0.72, blue: 0.96, alpha: 1.0).cgColor
-            laptopScreenLayer.strokeColor = palette.outline
-            amberDotLayer.fillColor = NSColor(srgbRed: 0.96, green: 0.62, blue: 0.04, alpha: 1.0).cgColor
-            amberDotLayer.strokeColor = NSColor.white.cgColor
-            for z in zLayers { z.foregroundColor = isDark ? NSColor.white.withAlphaComponent(0.85).cgColor : palette.outline }
-            for s in sparkLayers { s.fillColor = NSColor.systemYellow.cgColor }
+        // Spud-style: cream fur + brown outline in BOTH appearances
+        // (full-color art in the menu bar too, dark desk tones after dark).
+        let palette = resolveFullColorPalette()
+        func c(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGColor {
+            NSColor(srgbRed: r, green: g, blue: b, alpha: a).cgColor
         }
+        let deskFill = isDark ? c(0.62, 0.42, 0.26) : c(0.80, 0.58, 0.38)
+        let deskEdge = isDark ? c(0.45, 0.29, 0.17) : c(0.63, 0.42, 0.26)
+
+        bodyLayer.fillColor = palette.paw
+        bodyLayer.strokeColor = palette.outline
+        headLayer.fillColor = palette.body
+        headLayer.strokeColor = palette.outline
+        deskLayer.fillColor = deskFill
+        deskLayer.strokeColor = deskEdge
+        deskHighlightLayer.strokeColor = deskEdge.copy(alpha: 0.55)
+        deskShadowLayer.fillColor = c(0.15, 0.11, 0.09, 0.12)
+        smileLayer.strokeColor = palette.outline.copy(alpha: 0.9)
+        leftToeLayer.strokeColor = palette.outline.copy(alpha: 0.6)
+        rightToeLayer.strokeColor = palette.outline.copy(alpha: 0.6)
+        leftPadLayer.fillColor = c(1.00, 0.73, 0.79)
+        rightPadLayer.fillColor = c(1.00, 0.73, 0.79)
+        leftPupilHighlight.backgroundColor = NSColor.white.cgColor
+        rightPupilHighlight.backgroundColor = NSColor.white.cgColor
+        tuftLayer.fillColor = palette.tuft
+        tuftLayer.strokeColor = palette.outline
+        tuftVeinLayer.strokeColor = palette.outline.copy(alpha: 0.55)
+
+        for ear in [leftEarLayer, rightEarLayer] {
+            ear.fillColor = palette.ear
+            ear.strokeColor = palette.outline
+        }
+        for inner in [leftInnerEarLayer, rightInnerEarLayer] {
+            inner.fillColor = palette.earInner
+        }
+        noseLayer.fillColor = palette.nose
+        whiskerLayer.fillColor = nil
+        whiskerLayer.strokeColor = palette.outline.copy(alpha: 0.55)
+        markingLayer.fillColor = palette.marking.copy(alpha: 0.55)
+        markingLayer.strokeColor = palette.marking.copy(alpha: 0.90)
+        tailLayer.fillColor = nil
+        tailLayer.strokeColor = palette.ear
+
+        // Bead eyes: sclera matches fur so only the dark bead reads.
+        leftEyeSclera.fillColor = palette.body
+        rightEyeSclera.fillColor = palette.body
+        leftPupil.fillColor = c(0.15, 0.11, 0.09)
+        rightPupil.fillColor = c(0.15, 0.11, 0.09)
+
+        leftClosedEye.strokeColor = palette.outline
+        rightClosedEye.strokeColor = palette.outline
+        leftHappyEye.strokeColor = palette.outline
+        rightHappyEye.strokeColor = palette.outline
+        leftBrowLayer.strokeColor = palette.outline
+        rightBrowLayer.strokeColor = palette.outline
+        mouthLayer.fillColor = c(1.00, 0.56, 0.66)
+
+        blushLeftLayer.fillColor = palette.blush.copy(alpha: 0.5)
+        blushRightLayer.fillColor = palette.blush.copy(alpha: 0.5)
+
+        leftPawLayer.fillColor = palette.body
+        leftPawLayer.strokeColor = palette.outline
+        rightPawLayer.fillColor = palette.body
+        rightPawLayer.strokeColor = palette.outline
+        leftPawBlur.strokeColor = palette.outline.copy(alpha: 0.45)
+        rightPawBlur.strokeColor = palette.outline.copy(alpha: 0.45)
+
+        sweatLayer.fillColor = c(0.45, 0.75, 1.00)
+        laptopBaseLayer.fillColor = c(0.78, 0.81, 0.86)
+        laptopBaseLayer.strokeColor = palette.outline
+        laptopScreenLayer.fillColor = c(0.25, 0.72, 0.96)
+        laptopScreenLayer.strokeColor = palette.outline
+        amberDotLayer.fillColor = c(0.96, 0.62, 0.04)
+        amberDotLayer.strokeColor = palette.body
+        for z in zLayers {
+            z.foregroundColor = isDark
+                ? NSColor(srgbRed: 0.99, green: 0.94, blue: 0.82, alpha: 0.85).cgColor
+                : palette.outline
+        }
+        for s in sparkLayers { s.fillColor = c(1.00, 0.80, 0.28) }
 
         CATransaction.commit()
     }
@@ -1175,25 +1138,25 @@ final class PetLayerRenderer {
         }
         switch selection {
         case .builtIn(.cat):
-            // Ginger loaf: warm cream body, sunshine stripes, pink inner ears
+            // Spud classic: cream fur, brown outline, tan stripes, pink inners
             return (
-                c(1.00, 0.94, 0.85), c(1.00, 0.87, 0.72), c(0.26, 0.19, 0.17),
-                c(0.95, 0.60, 0.29), c(1.00, 0.56, 0.64),
-                c(0.95, 0.60, 0.29), c(1.00, 0.76, 0.80), c(1.00, 0.42, 0.51), c(0.91, 0.51, 0.23)
+                c(1.00, 0.955, 0.885), c(0.92, 0.83, 0.69), c(0.24, 0.16, 0.12),
+                c(0.92, 0.83, 0.69), c(1.00, 0.73, 0.79),
+                c(1.00, 0.955, 0.885), c(1.00, 0.73, 0.79), c(1.00, 0.56, 0.66), c(0.85, 0.72, 0.55)
             )
         case .builtIn(.dog):
-            // Biscuit puppy: cream coat, chocolate floppy ears, tan eye patch
+            // Biscuit puppy: warm cream coat, chocolate floppy ears, tan patch
             return (
-                c(0.98, 0.93, 0.86), c(0.94, 0.86, 0.75), c(0.29, 0.20, 0.15),
-                c(0.69, 0.49, 0.31), c(1.00, 0.62, 0.62),
-                c(0.54, 0.35, 0.20), c(0.85, 0.63, 0.40), c(0.23, 0.16, 0.13), c(0.69, 0.49, 0.31)
+                c(0.98, 0.93, 0.85), c(0.90, 0.80, 0.65), c(0.24, 0.16, 0.12),
+                c(0.69, 0.49, 0.31), c(1.00, 0.73, 0.79),
+                c(0.54, 0.35, 0.20), c(0.85, 0.63, 0.40), c(0.15, 0.11, 0.09), c(0.72, 0.55, 0.38)
             )
         case .builtIn(.bunny):
-            // Pudding bunny: lavender-white coat, bubblegum inner ears
+            // Pudding bunny: Spud-cream coat, cream ears, pink inners
             return (
-                c(0.95, 0.94, 1.00), c(0.89, 0.86, 1.00), c(0.22, 0.19, 0.29),
-                c(0.72, 0.61, 1.00), c(1.00, 0.62, 0.73),
-                c(0.78, 0.70, 1.00), c(1.00, 0.69, 0.80), c(1.00, 0.48, 0.66), c(0.80, 0.75, 1.00)
+                c(0.99, 0.96, 0.90), c(0.92, 0.87, 0.78), c(0.24, 0.16, 0.12),
+                c(0.92, 0.87, 0.78), c(1.00, 0.73, 0.79),
+                c(0.99, 0.96, 0.90), c(1.00, 0.73, 0.79), c(1.00, 0.56, 0.66), c(0.92, 0.87, 0.78)
             )
         case .custom(let pack):
             if let vec = pack.manifest.vector {

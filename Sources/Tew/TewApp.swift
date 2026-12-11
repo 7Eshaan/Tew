@@ -25,7 +25,9 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        coordinator = PetCoordinator()
+        let args = ProcessInfo.processInfo.arguments
+        let isEphemeral = args.contains("--verify-sleep") || args.contains(where: { $0.hasPrefix("--export-demo-gif=") })
+        coordinator = PetCoordinator(ephemeral: isEphemeral)
         coordinator.onTogglePopoverRequested = { [weak self] in
             self?.togglePopover()
         }
@@ -65,7 +67,6 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        let args = ProcessInfo.processInfo.arguments
         if args.contains("--verify-sleep") {
             Task {
                 await runSmokeVerification()
@@ -266,8 +267,6 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             coordinator: coordinator,
             inputMonitor: coordinator.inputMonitor,
             spriteManager: coordinator.spriteManager,
-            micMonitor: coordinator.micMonitor,
-            soundEngine: coordinator.soundEngine,
             loginService: coordinator.loginService,
             updateChecker: coordinator.updateChecker,
             onShowOnboarding: { [weak self] in

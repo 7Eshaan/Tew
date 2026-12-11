@@ -82,6 +82,8 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSInputMonitoringUsageDescription</key>
+    <string>Tew optionally listens for keyDown timing and hand side (never character text) for left/right paw animation and WPM stats.</string>
     <key>SUFeedURL</key>
     <string>https://raw.githubusercontent.com/7Eshaan/Tew/main/appcast.xml</string>
     <key>SUPublicEDKey</key>

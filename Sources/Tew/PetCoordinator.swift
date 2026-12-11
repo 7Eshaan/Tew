@@ -10,8 +10,6 @@ final class PetCoordinator: NSObject, ObservableObject {
     let menuBar = MenuBarPetController()
     let stateMachine: PetStateMachine
     let statsEngine: TypingStatsEngine
-    let soundEngine = SoundEngine()
-    let micMonitor = MicActivityMonitor()
     let hotkeyManager = GlobalHotkeyManager()
     let spriteManager = SpritePackManager()
     let agentSocket = AgentSocketServer()
@@ -19,7 +17,9 @@ final class PetCoordinator: NSObject, ObservableObject {
     let loginService = LaunchAtLoginService()
     let updateChecker = UpdateChecker()
 
-    @Published var snapshot: PetRenderSnapshot
+    private(set) var snapshot: PetRenderSnapshot
+    @Published private(set) var uiPetState: PetState
+    @Published private(set) var uiLiveWPM: Int
     @Published var statsSnapshot: TypingStatsSnapshot
     @Published var agentSnapshot: AgentActivitySnapshot
     @Published var installedAgentHooks: Set<AgentProvider> = []
@@ -28,7 +28,9 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
     @Published var preferences: TewPreferences {
         didSet {
-            TewStorage.savePreferences(preferences)
+            if !isEphemeral {
+                TewStorage.savePreferences(preferences)
+            }
             syncPreferencesToSubsystems()
         }
     }
@@ -80,12 +82,12 @@ final class PetCoordinator: NSObject, ObservableObject {
     @Published private(set) var liveMemoryMB: Double = 0.0
     @Published private(set) var displayLinkActive: Bool = false
 
+    private let isEphemeral: Bool
     private var displayLink: CADisplayLink?
     private var previewRenderers: [ObjectIdentifier: PetLayerRenderer] = [:]
     private var previewForcedSelections: [ObjectIdentifier: SpriteSelection] = [:]
     private var reduceMotionObserver: NSObjectProtocol?
     private var lowPowerObserver: NSObjectProtocol?
-    private var micObserverTask: Task<Void, Never>?
 
     private var lastCpuNs: UInt64 = 0
     private var lastWallNs: UInt64 = 0
@@ -106,12 +108,13 @@ final class PetCoordinator: NSObject, ObservableObject {
     var onOpenPreviewRequested: (() -> Void)?
     var onOpenSharePreviewRequested: (() -> Void)?
 
-    override init() {
+    init(ephemeral: Bool = false) {
+        self.isEphemeral = ephemeral
         let now = ProcessInfo.processInfo.systemUptime
         let wallNow = Date().timeIntervalSince1970
-        let prefs = TewStorage.loadPreferences()
-        let persistedStats = TewStorage.loadStats()
-        let persistedAgent = TewStorage.loadAgentDailySeconds()
+        let prefs = ephemeral ? TewPreferences() : TewStorage.loadPreferences()
+        let persistedStats = ephemeral ? PersistedTypingStats() : TewStorage.loadStats()
+        let persistedAgent = ephemeral ? [:] : TewStorage.loadAgentDailySeconds()
         let engine = TypingStatsEngine(persisted: persistedStats)
         let aTracker = AgentSessionTracker(persistedDailySeconds: persistedAgent)
         let sm = PetStateMachine(now: now, sleepTimeoutSeconds: prefs.sleepTimeoutSeconds)
@@ -123,10 +126,16 @@ final class PetCoordinator: NSObject, ObservableObject {
         self.stateMachine = sm
         let initialSnap = sm.step(at: now)
         self.snapshot = initialSnap
+        self.uiPetState = initialSnap.state
+        self.uiLiveWPM = Int(round(initialSnap.liveWPM))
         self.statsSnapshot = engine.snapshot(now: wallNow, liveSmoothedWPM: initialSnap.liveWPM)
         self.agentSnapshot = aTracker.snapshot(at: wallNow)
         super.init()
 
+        if !ephemeral && prefs.sleepTimeoutSeconds == 120.0 {
+            // Re-save if loadPreferences repaired an earlier <5s smoke-test value.
+            TewStorage.savePreferences(prefs)
+        }
         refreshInstalledAgentHooks()
         syncPreferencesToSubsystems()
         applyMotionEnvironment()
@@ -136,15 +145,14 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
 
     func shutdown() {
-        persistStatsIfDirty(force: true)
-        TewStorage.saveAgentDailySeconds(agentTracker.exportDailySeconds())
+        if !isEphemeral {
+            persistStatsIfDirty(force: true)
+            TewStorage.saveAgentDailySeconds(agentTracker.exportDailySeconds())
+        }
         agentSweepTimer?.invalidate()
         agentSweepTimer = nil
         agentSocket.stop()
-        micObserverTask?.cancel()
         hotkeyManager.shutdown()
-        micMonitor.shutdown()
-        soundEngine.shutdown()
         displayLink?.invalidate()
         displayLink = nil
         displayLinkActive = false
@@ -221,8 +229,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         inputMonitor.onKeyEvent = { [weak self] event in
             guard let self else { return }
             self.stateMachine.recordKeyEvent(event)
-            self.soundEngine.isSleeping = false
-            self.soundEngine.playKeystroke(category: event.category)
             let newBest = self.statsEngine.record(category: event.category, at: Date().timeIntervalSince1970)
             self.statsDirty = true
             if newBest {
@@ -235,15 +241,9 @@ final class PetCoordinator: NSObject, ObservableObject {
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
             self.stateMachine.recordPermissionFreeCounterDelta(delta, at: now)
-            self.soundEngine.isSleeping = false
-            self.soundEngine.playKeystroke(category: .leftHand)
             self.ensureDisplayLinkRunning()
         }
 
-        hotkeyManager.onMuteToggle = { [weak self] in
-            guard let self else { return }
-            self.preferences.typingSoundsEnabled.toggle()
-        }
         hotkeyManager.onOpenTew = { [weak self] in
             self?.onOpenPreviewRequested?()
         }
@@ -293,16 +293,9 @@ final class PetCoordinator: NSObject, ObservableObject {
                 self.applyMotionEnvironment()
             }
         }
-
-        micObserverTask = Task { [weak self] in
-            guard let self else { return }
-            for await micInUse in self.micMonitor.$isMicrophoneInUse.values {
-                self.syncPreferencesToSubsystems(micInUse: micInUse)
-            }
-        }
     }
 
-    private func syncPreferencesToSubsystems(micInUse: Bool? = nil) {
+    private func syncPreferencesToSubsystems() {
         menuBar.setShowWPMInMenuBar(preferences.showWPMInMenuBar)
         stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
         if sleepTimeoutSeconds != preferences.sleepTimeoutSeconds {
@@ -314,13 +307,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         for (id, renderer) in previewRenderers {
             renderer.setSpriteSelection(previewForcedSelections[id] ?? sprite)
         }
-
-        soundEngine.selectedPack = preferences.selectedSoundPack
-        soundEngine.volume = preferences.soundVolume
-        soundEngine.pitchVariationEnabled = preferences.pitchVariationEnabled
-        let activeMic = micInUse ?? micMonitor.isMicrophoneInUse
-        soundEngine.isMutedByMic = preferences.autoMuteWhenMicInUse && activeMic
-        soundEngine.isEnabled = preferences.typingSoundsEnabled
 
         if preferences.agentTrackingEnabled {
             agentSocket.start()
@@ -431,7 +417,6 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     private func ensureDisplayLinkRunning() {
         inputMonitor.setSleeping(false)
-        soundEngine.isSleeping = false
         guard displayLink == nil else { return }
         if let link = menuBar.makeDisplayLink(target: self, selector: #selector(onDisplayFrame(_:))) {
             displayLink = link
@@ -446,7 +431,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         displayLink = nil
         displayLinkActive = false
         inputMonitor.setSleeping(true)
-        soundEngine.isSleeping = true
         menuBar.enterNativeSleep(reduceMotion: effectiveReduceMotion)
         for renderer in previewRenderers.values {
             renderer.startNativeSleepAnimation(reduceMotion: effectiveReduceMotion)
@@ -457,6 +441,13 @@ final class PetCoordinator: NSObject, ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         let snap = stateMachine.step(at: now)
         snapshot = snap
+        if uiPetState != snap.state {
+            uiPetState = snap.state
+        }
+        let roundedWPM = Int(round(snap.liveWPM))
+        if uiLiveWPM != roundedWPM {
+            uiLiveWPM = roundedWPM
+        }
 
         menuBar.render(snapshot: snap)
         for renderer in previewRenderers.values {
@@ -491,7 +482,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
 
     private func persistStatsIfDirty(force: Bool) {
-        guard statsDirty else { return }
+        guard !isEphemeral, statsDirty else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard force || (now - lastStatsPersistTime >= 15.0) else { return }
         statsDirty = false

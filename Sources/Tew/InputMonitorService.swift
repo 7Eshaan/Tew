@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import CoreFoundation
 import CoreGraphics
 import Foundation
 import TewCore
@@ -12,6 +13,85 @@ enum InputMode: String, Sendable {
     case revokedFallback = "Permission Revoked (Counter Fallback)"
 }
 
+private final class SendableBox<T>: @unchecked Sendable {
+    var value: T
+    init(_ value: T) { self.value = value }
+}
+
+/// Dedicated high-QoS counter poller isolated to its own serial `.userInteractive` queue.
+private final class CounterPoller: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.tew.input.counter", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    private var lastValue: UInt32 = 0
+    private var hasInitializedCounter: Bool = false
+    private var sleeping: Bool = false
+
+    var onDeltaMain: ((UInt32) -> Void)?
+
+    func configure(sleeping: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if self.timer != nil && self.sleeping == sleeping {
+                return
+            }
+            if !self.hasInitializedCounter {
+                self.lastValue = CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)
+                self.hasInitializedCounter = true
+            }
+            self.sleeping = sleeping
+            self.scheduleTimerOnQueue(sleeping: sleeping)
+        }
+    }
+
+    func stop() {
+        queue.async { [weak self] in
+            self?.timer?.cancel()
+            self?.timer = nil
+            self?.hasInitializedCounter = false
+        }
+    }
+
+    private func scheduleTimerOnQueue(sleeping: Bool) {
+        timer?.cancel()
+        let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+
+        let intervalMs: Int
+        let leewayNs: Int
+        if sleeping {
+            intervalMs = 20
+            leewayNs = 5_000_000
+        } else {
+            intervalMs = 16
+            leewayNs = 4_000_000
+        }
+
+        t.schedule(
+            deadline: .now() + .milliseconds(intervalMs),
+            repeating: .milliseconds(intervalMs),
+            leeway: .nanoseconds(leewayNs)
+        )
+        t.setEventHandler { [weak self] in
+            self?.pollOnQueue()
+        }
+        t.resume()
+        timer = t
+    }
+
+    private func pollOnQueue() {
+        let current = CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)
+        let delta = current &- lastValue
+
+        if delta > 0 {
+            lastValue = current
+
+            let mainCallback = onDeltaMain
+            Task { @MainActor in
+                mainCallback?(delta)
+            }
+        }
+    }
+}
+
 @MainActor
 final class InputMonitorService: ObservableObject {
     @Published private(set) var hasPermission: Bool = false
@@ -23,13 +103,19 @@ final class InputMonitorService: ObservableObject {
 
     private var tapPort: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
-    private var counterTimer: Timer?
-    private var lastCounterValue: UInt32 = 0
+    private var tapThread: Thread?
+    private var tapRunLoop: CFRunLoop?
+
+    private let counterPoller = CounterPoller()
     private var isSleeping: Bool = false
     private var activeObserver: NSObjectProtocol?
 
     init() {
-        lastCounterValue = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        counterPoller.onDeltaMain = { [weak self] delta in
+            Task { @MainActor [weak self] in
+                self?.handleCounterDeltaOnMain(delta)
+            }
+        }
         refreshAndStart()
 
         activeObserver = NotificationCenter.default.addObserver(
@@ -44,7 +130,7 @@ final class InputMonitorService: ObservableObject {
     }
 
     func shutdown() {
-        stopCounterTimer()
+        counterPoller.stop()
         teardownTap()
         if let observer = activeObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -72,12 +158,13 @@ final class InputMonitorService: ObservableObject {
         }
     }
 
-    /// Adjusts fallback polling when the pet sleeps.
+    /// Adjusts fallback polling & App Nap activity when the pet sleeps.
     /// When `CGEventTap` is active, ZERO timers run at all — Mach port events wake the pet directly.
     func setSleeping(_ sleeping: Bool) {
+        guard isSleeping != sleeping else { return }
         isSleeping = sleeping
         if tapPort != nil {
-            stopCounterTimer()
+            counterPoller.stop()
         } else {
             ensureCounterTimer(sleeping: sleeping)
         }
@@ -105,6 +192,7 @@ final class InputMonitorService: ObservableObject {
 
         if elapsed < .milliseconds(150) {
             mode = .promptSuppressedFallback
+            openInputMonitoringSettings()
         } else {
             mode = .deniedFallback
         }
@@ -144,13 +232,14 @@ final class InputMonitorService: ObservableObject {
             mode = .revokedFallback
             ensureCounterTimer(sleeping: isSleeping)
         } else if !nowGranted && (mode == .promptSuppressedFallback || mode == .deniedFallback) {
-            // Try creating tap in case permission just changed; macOS often requires relaunch
             startTap()
             if tapPort == nil {
                 mode = .needsRelaunch
             }
         }
     }
+
+    // MARK: - Dedicated High-Priority CGEventTap Thread
 
     private func startTap() {
         guard tapPort == nil else { return }
@@ -169,21 +258,35 @@ final class InputMonitorService: ObservableObject {
         }
 
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        guard let source else {
+            CFMachPortInvalidate(port)
+            return
+        }
+
+        guard let (thread, rl) = Self.spawnTapThread(source: source) else {
+            CFMachPortInvalidate(port)
+            return
+        }
+
         CGEvent.tapEnable(tap: port, enable: true)
 
         tapPort = port
         runLoopSource = source
+        tapThread = thread
+        tapRunLoop = rl
         hasPermission = true
         mode = .eventTapActive
-        stopCounterTimer()
+        counterPoller.stop()
     }
 
     private func teardownTap() {
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            runLoopSource = nil
+        if let rl = tapRunLoop, let source = runLoopSource {
+            Self.stopTapThread(runLoop: rl, source: source)
         }
+        tapRunLoop = nil
+        runLoopSource = nil
+        tapThread = nil
+
         if let port = tapPort {
             CGEvent.tapEnable(tap: port, enable: false)
             CFMachPortInvalidate(port)
@@ -191,36 +294,46 @@ final class InputMonitorService: ObservableObject {
         }
     }
 
+    private nonisolated static func spawnTapThread(source: CFRunLoopSource) -> (Thread, CFRunLoop)? {
+        let sem = DispatchSemaphore(value: 0)
+        let sourceBox = SendableBox(source)
+        let rlBox = SendableBox<CFRunLoop?>(nil)
+
+        let thread = Thread {
+            let rl = CFRunLoopGetCurrent()
+            CFRunLoopAddSource(rl, sourceBox.value, .commonModes)
+            rlBox.value = rl
+            sem.signal()
+            CFRunLoopRun()
+        }
+        thread.name = "com.tew.input-tap"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        sem.wait()
+
+        guard let rl = rlBox.value else { return nil }
+        return (thread, rl)
+    }
+
+    private nonisolated static func stopTapThread(runLoop: CFRunLoop, source: CFRunLoopSource) {
+        let sourceBox = SendableBox(source)
+        let rlBox = SendableBox(runLoop)
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
+            CFRunLoopRemoveSource(rlBox.value, sourceBox.value, .commonModes)
+            CFRunLoopStop(rlBox.value)
+        }
+        CFRunLoopWakeUp(runLoop)
+    }
+
+    // MARK: - Dedicated High-QoS Adaptive Counter Mode (Permission-Free Fallback)
+
     private func ensureCounterTimer(sleeping: Bool) {
-        stopCounterTimer()
-        lastCounterValue = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
-
-        // Coalesced lightweight polling ONLY when Input Monitoring tap is unavailable
-        let interval: TimeInterval = sleeping ? 1.0 : 0.05
-        let tolerance: TimeInterval = sleeping ? 0.5 : 0.015
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.pollCounter()
-            }
-        }
-        timer.tolerance = tolerance
-        RunLoop.main.add(timer, forMode: .common)
-        counterTimer = timer
+        counterPoller.configure(sleeping: sleeping)
     }
 
-    private func stopCounterTimer() {
-        counterTimer?.invalidate()
-        counterTimer = nil
-    }
-
-    private func pollCounter() {
-        let current = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
-        let delta = current &- lastCounterValue
-        if delta > 0 {
-            lastCounterValue = current
-            keyEventsObserved += Int(delta)
-            onCounterDelta?(delta)
-        }
+    private func handleCounterDeltaOnMain(_ delta: UInt32) {
+        keyEventsObserved += Int(delta)
+        onCounterDelta?(delta)
     }
 
     private func handleTapKeyEvent(_ event: ReducedKeyEvent) {

@@ -88,10 +88,10 @@ struct AnimationPreviewWindowView: View {
                 VStack(spacing: 6) {
                     ZStack(alignment: .bottomTrailing) {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(Color.white.opacity(0.05))
+                            .fill(TewTheme.creme.opacity(0.05))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                                    .strokeBorder(TewTheme.creme.opacity(0.12), lineWidth: 1)
                             )
 
                         PetLayerCanvasView(
@@ -110,8 +110,8 @@ struct AnimationPreviewWindowView: View {
                     .frame(width: 220, height: 150)
 
                     HStack(spacing: 8) {
-                        StatePill(state: coordinator.snapshot.state)
-                        Text(String(format: "%.0f WPM", coordinator.snapshot.liveWPM))
+                        StatePill(state: coordinator.uiPetState)
+                        Text("\(coordinator.uiLiveWPM) WPM")
                             .font(.caption.monospacedDigit().bold())
                             .foregroundStyle(.secondary)
                     }
@@ -242,7 +242,7 @@ struct AnimationPreviewWindowView: View {
                 GroupBox("Input Monitoring") {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(inputMonitor.hasPermission ? Color.white : Color.white.opacity(0.35))
+                            .fill(inputMonitor.hasPermission ? TewTheme.accent : TewTheme.creme.opacity(0.35))
                             .frame(width: 8, height: 8)
                         Text(inputMonitor.hasPermission ? "Granted" : "Counter Mode")
                             .font(.caption.bold())
@@ -283,7 +283,7 @@ private struct StatePill: View {
         // Monochrome: active states are white, resting states grey.
         switch state {
         case .sleeping, .idle: .secondary
-        default: .white
+        default: TewTheme.textPrimary
         }
     }
 }

@@ -2,14 +2,11 @@ import Carbon
 import Foundation
 
 /// Registers system-wide Carbon HIToolbox shortcuts:
-/// - Control + Option + M: Toggle typing sounds mute
 /// - Control + Option + T: Open Tew Settings / Popover fallback (useful if menu bar is crowded)
 @MainActor
 final class GlobalHotkeyManager {
-    private var muteHotKeyRef: EventHotKeyRef?
     private var openHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
-    var onMuteToggle: (() -> Void)?
     var onOpenTew: (() -> Void)?
 
     init() {
@@ -17,10 +14,6 @@ final class GlobalHotkeyManager {
     }
 
     func shutdown() {
-        if let hk = muteHotKeyRef {
-            UnregisterEventHotKey(hk)
-            muteHotKeyRef = nil
-        }
         if let hk = openHotKeyRef {
             UnregisterEventHotKey(hk)
             openHotKeyRef = nil
@@ -52,12 +45,6 @@ final class GlobalHotkeyManager {
 
         let modifiers = UInt32(controlKey | optionKey)
 
-        // Control + Option + M (keyCode 46)
-        var muteRef: EventHotKeyRef?
-        if RegisterEventHotKey(46, modifiers, EventHotKeyID(signature: 0x5445574D, id: 1), GetApplicationEventTarget(), 0, &muteRef) == noErr {
-            muteHotKeyRef = muteRef
-        }
-
         // Control + Option + T (keyCode 17)
         var openRef: EventHotKeyRef?
         if RegisterEventHotKey(17, modifiers, EventHotKeyID(signature: 0x54455754, id: 2), GetApplicationEventTarget(), 0, &openRef) == noErr {
@@ -83,9 +70,7 @@ final class GlobalHotkeyManager {
         let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
         let id = hotKeyID.id
         Task { @MainActor in
-            if id == 1 {
-                manager.onMuteToggle?()
-            } else if id == 2 {
+            if id == 2 {
                 manager.onOpenTew?()
             }
         }

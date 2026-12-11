@@ -77,6 +77,7 @@ struct ShareDayWindowView: View {
         }
         .frame(width: 676)
         .preferredColorScheme(.dark)
+        .tint(TewTheme.accent)
         .onAppear {
             renderShareCard()
         }

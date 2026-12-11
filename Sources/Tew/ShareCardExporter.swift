@@ -272,10 +272,10 @@ struct ShareCardCanvas: View {
                 HStack(alignment: .center, spacing: 16) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
+                            .fill(TewTheme.creme.opacity(0.08))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                                    .strokeBorder(TewTheme.creme.opacity(0.16), lineWidth: 1)
                             )
                         Image(nsImage: petImage)
                             .resizable()
@@ -287,18 +287,18 @@ struct ShareCardCanvas: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(data.petName)
                             .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(TewTheme.textPrimary)
                         Text("My macOS coding companion")
                             .font(.system(size: 14, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.60))
+                            .foregroundStyle(TewTheme.creme.opacity(0.60))
 
                         if data.streakDays > 0 {
                             Text("\(data.streakDays)-day streak")
                                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
-                                .background(Capsule().fill(Color.white.opacity(0.12)))
-                                .foregroundStyle(.white)
+                                .background(Capsule().fill(TewTheme.creme.opacity(0.12)))
+                                .foregroundStyle(TewTheme.textPrimary)
                         }
                     }
                     Spacer()
@@ -314,16 +314,16 @@ struct ShareCardCanvas: View {
                 HStack {
                     Text("Tew")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(TewTheme.textPrimary)
                     Text("·")
-                        .foregroundStyle(Color.white.opacity(0.40))
+                        .foregroundStyle(TewTheme.creme.opacity(0.40))
                     Text(data.downloadURLString)
                         .font(.system(size: 13, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.75))
+                        .foregroundStyle(TewTheme.creme.opacity(0.75))
                     Spacer()
                     Text("100% private · stays on Mac")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.50))
+                        .foregroundStyle(TewTheme.creme.opacity(0.50))
                 }
             }
             .padding(28)
@@ -341,19 +341,19 @@ private struct ShareStatBox: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.55))
+                .foregroundStyle(TewTheme.creme.opacity(0.55))
             Text(value)
                 .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(TewTheme.textPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(TewTheme.creme.opacity(0.08))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                        .strokeBorder(TewTheme.creme.opacity(0.12), lineWidth: 1)
                 )
         )
     }

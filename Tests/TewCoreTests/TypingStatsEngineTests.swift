@@ -167,7 +167,7 @@ struct TypingStatsEngineTests {
         let decoded = try JSONDecoder().decode(PersistedTypingStats.self, from: data)
         #expect(decoded == exported)
 
-        let prefs = TewPreferences(petName: "Sprout", showWPMInMenuBar: true, typingSoundsEnabled: false, agentTrackingEnabled: true, sleepTimeoutSeconds: 90)
+        let prefs = TewPreferences(petName: "Sprout", showWPMInMenuBar: true, agentTrackingEnabled: true, sleepTimeoutSeconds: 90)
         let pData = try JSONEncoder().encode(prefs)
         let pDecoded = try JSONDecoder().decode(TewPreferences.self, from: pData)
         #expect(pDecoded == prefs)

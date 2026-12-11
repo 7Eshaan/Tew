@@ -25,11 +25,12 @@ struct OnboardingWindowView: View {
         }
         .frame(width: 440)
         .preferredColorScheme(.dark)
+        .tint(TewTheme.accent)
     }
 
     private var meetPetStep: some View {
         VStack(spacing: 14) {
-            TewTile(radius: 22, fill: Color.white.opacity(0.06), stroke: Color.white.opacity(0.14)) {
+            TewTile(radius: 22, fill: TewTheme.creme.opacity(0.06), stroke: TewTheme.creme.opacity(0.14)) {
                 PetLayerCanvasView(
                     coordinator: coordinator,
                     style: .fullColor,
@@ -99,7 +100,7 @@ struct OnboardingWindowView: View {
             HStack(spacing: 12) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 32))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(TewTheme.textPrimary)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tew counts keys, it never reads them.")
@@ -113,7 +114,7 @@ struct OnboardingWindowView: View {
             VStack(alignment: .leading, spacing: 8) {
                 PermissionTierRow(
                     icon: "checkmark.circle.fill",
-                    color: .white,
+                    color: TewTheme.textPrimary,
                     title: "Works out of the box (no permission)",
                     detail: "Reacts to your typing speed and sleeps when you step away."
                 )
@@ -127,10 +128,10 @@ struct OnboardingWindowView: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
+                    .fill(TewTheme.creme.opacity(0.07))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                            .strokeBorder(TewTheme.creme.opacity(0.10), lineWidth: 1)
                     )
             )
 
@@ -143,7 +144,7 @@ struct OnboardingWindowView: View {
             if inputMonitor.hasPermission {
                 Label("Input Monitoring is enabled!", systemImage: "checkmark.circle.fill")
                     .font(.caption.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(TewTheme.textPrimary)
             } else if inputMonitor.mode == .promptSuppressedFallback || inputMonitor.mode == .deniedFallback {
                 HStack {
                     Text("If no prompt appeared, enable Tew in System Settings → Privacy & Security → Input Monitoring.")

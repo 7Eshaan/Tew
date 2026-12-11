@@ -40,6 +40,7 @@ struct PopoverView: View {
         // Stretch to the fixed island window, content pinned to the top.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
+        .tint(TewTheme.accent)
         .animation(.spring(response: 0.48, dampingFraction: 0.84), value: isExpanded)
     }
 
@@ -75,10 +76,10 @@ struct PopoverView: View {
                             .truncationMode(.tail)
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(coordinator.snapshot.state == .idle || coordinator.snapshot.state == .sleeping
+                                .fill(coordinator.uiPetState == .idle || coordinator.uiPetState == .sleeping
                                       ? TewTheme.textTertiary : TewTheme.textPrimary)
                                 .frame(width: 5, height: 5)
-                            Text(coordinator.snapshot.state.displayName)
+                            Text(coordinator.uiPetState.displayName)
                                 .font(.caption2)
                                 .foregroundStyle(TewTheme.textSecondary)
                                 .lineLimit(1)
@@ -109,16 +110,9 @@ struct PopoverView: View {
             .help("Expand")
 
             Rectangle()
-                .fill(Color.white.opacity(0.12))
+                .fill(TewTheme.creme.opacity(0.12))
                 .frame(width: 1, height: 30)
 
-            capsuleIconButton(
-                systemImage: coordinator.preferences.typingSoundsEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill",
-                isActive: coordinator.preferences.typingSoundsEnabled,
-                help: "Typing sounds"
-            ) {
-                coordinator.preferences.typingSoundsEnabled.toggle()
-            }
             capsuleIconButton(
                 systemImage: "cpu",
                 isActive: coordinator.preferences.agentTrackingEnabled,
@@ -141,7 +135,7 @@ struct PopoverView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 31, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                .strokeBorder(TewTheme.creme.opacity(0.16), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.55), radius: 20, y: 8)
     }
@@ -154,8 +148,8 @@ struct PopoverView: View {
                 .frame(width: 28, height: 28)
                 .background(
                     Circle()
-                        .fill(Color.white.opacity(isActive ? 0.12 : 0.05))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(isActive ? 0.22 : 0.08), lineWidth: 1))
+                        .fill(TewTheme.creme.opacity(isActive ? 0.12 : 0.05))
+                        .overlay(Circle().strokeBorder(TewTheme.creme.opacity(isActive ? 0.22 : 0.08), lineWidth: 1))
                 )
         }
         .buttonStyle(.plain)
@@ -187,7 +181,7 @@ struct PopoverView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                .strokeBorder(TewTheme.creme.opacity(0.14), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.55), radius: 24, y: 10)
         .animation(.easeInOut(duration: 0.18), value: coordinator.preferences.agentTrackingEnabled)
@@ -199,7 +193,7 @@ struct PopoverView: View {
         HStack(spacing: 12) {
             TewTile(
                 radius: 20,
-                stroke: stats.liveWPM != nil ? Color.white.opacity(0.55) : TewTheme.cardStroke,
+                stroke: stats.liveWPM != nil ? TewTheme.creme.opacity(0.55) : TewTheme.cardStroke,
                 strokeWidth: stats.liveWPM != nil ? 1.5 : 1
             ) {
                 PetLayerCanvasView(
@@ -219,7 +213,7 @@ struct PopoverView: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .foregroundStyle(TewTheme.textPrimary)
-                        .tint(.white)
+                        .tint(TewTheme.accent)
                         .focused($nameFieldFocused)
                         .onSubmit {
                             let trimmed = coordinator.preferences.petName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -234,15 +228,15 @@ struct PopoverView: View {
                 .padding(.vertical, 3)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(nameFieldFocused ? Color.white.opacity(0.10) : Color.clear)
+                        .fill(nameFieldFocused ? TewTheme.creme.opacity(0.10) : Color.clear)
                 )
 
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(coordinator.snapshot.state == .idle || coordinator.snapshot.state == .sleeping
+                        .fill(coordinator.uiPetState == .idle || coordinator.uiPetState == .sleeping
                               ? TewTheme.textTertiary : TewTheme.textPrimary)
                         .frame(width: 7, height: 7)
-                    Text(coordinator.snapshot.state.displayName)
+                    Text(coordinator.uiPetState.displayName)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(TewTheme.textSecondary)
                 }
@@ -257,12 +251,12 @@ struct PopoverView: View {
                             Button("Relaunch") { inputMonitor.relaunchApp() }
                                 .buttonStyle(.link)
                                 .font(.caption2.weight(.semibold))
-                                .tint(.white)
+                                .tint(TewTheme.accent)
                         } else {
                             Button("Enable stats") { inputMonitor.requestInputMonitoring() }
                                 .buttonStyle(.link)
                                 .font(.caption2.weight(.semibold))
-                                .tint(.white)
+                                .tint(TewTheme.accent)
                         }
                     }
                     .padding(.horizontal, 7)
@@ -275,8 +269,8 @@ struct PopoverView: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(TewTheme.textSecondary)
                     .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.white.opacity(0.07)))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                    .background(Circle().fill(TewTheme.creme.opacity(0.07)))
+                    .overlay(Circle().strokeBorder(TewTheme.creme.opacity(0.12), lineWidth: 1))
             }
             .buttonStyle(.plain)
             .help("Collapse")
@@ -482,10 +476,7 @@ struct PopoverView: View {
             VStack(spacing: 2) {
                 ToggleRow(icon: "gauge.with.dots.needle.33percent",
                           title: "WPM in menu bar", isOn: $coordinator.preferences.showWPMInMenuBar)
-                Divider().overlay(Color.white.opacity(0.06))
-                ToggleRow(icon: "speaker.wave.2.fill",
-                          title: "Typing sounds", isOn: $coordinator.preferences.typingSoundsEnabled)
-                Divider().overlay(Color.white.opacity(0.06))
+                Divider().overlay(TewTheme.creme.opacity(0.06))
                 ToggleRow(icon: "cpu",
                           title: "AI agent tracking", isOn: $coordinator.preferences.agentTrackingEnabled)
             }
@@ -504,7 +495,7 @@ struct PopoverView: View {
                     .foregroundStyle(Color.black)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
-                    .background(Color.white)
+                    .background(TewTheme.accent)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -542,7 +533,7 @@ private struct SparklineView: View {
                         p.move(to: CGPoint(x: 0, y: y))
                         p.addLine(to: CGPoint(x: geo.size.width, y: y))
                     }
-                    .stroke(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .stroke(TewTheme.creme.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 }
             } else {
                 let points = normalizedPoints(size: geo.size, maxVal: maxVal)
@@ -557,7 +548,7 @@ private struct SparklineView: View {
                         path.addLine(to: CGPoint(x: last.x, y: geo.size.height))
                         path.closeSubpath()
                     }
-                    .fill(Color.white.opacity(0.12))
+                    .fill(TewTheme.creme.opacity(0.12))
 
                     Path { path in
                         guard let first = points.first else { return }
@@ -566,7 +557,7 @@ private struct SparklineView: View {
                             path.addLine(to: pt)
                         }
                     }
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    .stroke(TewTheme.accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                 }
             }
         }
@@ -602,7 +593,7 @@ private struct ToggleRow: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .tint(.white)
+                .tint(TewTheme.accent)
         }
         .padding(.vertical, 3)
     }

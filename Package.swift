@@ -25,7 +25,6 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
-                .linkedFramework("CoreAudio"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreGraphics"),
@@ -43,9 +42,7 @@ let package = Package(
             path: "Sources/TewSpike",
             linkerSettings: [
                 .linkedFramework("AppKit"),
-                .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
-                .linkedFramework("CoreAudio"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreGraphics"),
