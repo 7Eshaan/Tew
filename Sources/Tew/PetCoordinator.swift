@@ -65,59 +65,8 @@ final class PetCoordinator: NSObject, ObservableObject {
     func resetAccentColor() {
         accentColorHex = nil
     }
-    @Published var useManualSlider: Bool = false {
-        didSet {
-            stateMachine.manualSliderKPM = useManualSlider ? manualKPM : nil
-            if useManualSlider { ensureDisplayLinkRunning() }
-        }
-    }
-    @Published var manualKPM: Double = 240.0 {
-        didSet {
-            if useManualSlider {
-                stateMachine.manualSliderKPM = manualKPM
-                ensureDisplayLinkRunning()
-            }
-        }
-    }
-    @Published var sleepTimeoutSeconds: TimeInterval = 120.0 {
-        didSet {
-            stateMachine.sleepTimeoutSeconds = sleepTimeoutSeconds
-            if preferences.sleepTimeoutSeconds != sleepTimeoutSeconds {
-                preferences.sleepTimeoutSeconds = sleepTimeoutSeconds
-            }
-        }
-    }
-    @Published var tuning: MotionTuning = .default {
-        didSet {
-            stateMachine.tuning = tuning
-            if preferences.motionTuning != tuning {
-                preferences.motionTuning = tuning
-            }
-        }
-    }
-
-    @Published var systemReduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    @Published var systemLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @Published var overrideReduceMotion: Bool? = nil {
-        didSet {
-            if preferences.overrideReduceMotion != overrideReduceMotion {
-                preferences.overrideReduceMotion = overrideReduceMotion
-            }
-            applyMotionEnvironment()
-        }
-    }
-    @Published var overrideLowPowerMode: Bool? = nil {
-        didSet {
-            if preferences.overrideLowPowerMode != overrideLowPowerMode {
-                preferences.overrideLowPowerMode = overrideLowPowerMode
-            }
-            applyMotionEnvironment()
-        }
-    }
-
-    @Published private(set) var liveCPUPercent: Double = 0.0
-    @Published private(set) var liveMemoryMB: Double = 0.0
-    @Published private(set) var displayLinkActive: Bool = false
+    @Published private(set) var systemReduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    @Published private(set) var systemLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     private let isEphemeral: Bool
     private var displayLink: CADisplayLink?
@@ -126,25 +75,19 @@ final class PetCoordinator: NSObject, ObservableObject {
     private var reduceMotionObserver: NSObjectProtocol?
     private var lowPowerObserver: NSObjectProtocol?
 
-    private var lastCpuNs: UInt64 = 0
-    private var lastWallNs: UInt64 = 0
-    private var metricsCounter: Int = 0
+    private var frameCounter: Int = 0
     private var keystrokeDirty: Bool = false
     private var lastKeystrokePersistTime: TimeInterval = 0
     private var countingActiveTask: Task<Void, Never>?
     private var agentSweepTimer: Timer?
 
-    var effectiveReduceMotion: Bool {
-        overrideReduceMotion ?? systemReduceMotion
-    }
+    var effectiveReduceMotion: Bool { systemReduceMotion }
 
-    var effectiveLowPowerMode: Bool {
-        overrideLowPowerMode ?? systemLowPowerMode
-    }
+    var effectiveLowPowerMode: Bool { systemLowPowerMode }
 
     var onTogglePopoverRequested: (() -> Void)?
-    var onOpenPreviewRequested: (() -> Void)?
-    var onOpenSharePreviewRequested: (() -> Void)?
+    var onOpenSettingsRequested: (() -> Void)?
+    var onOpenShareRequested: (() -> Void)?
     var onOpenIslandSettingsRequested: (() -> Void)?
     var onOpenAgentsSettingsRequested: (() -> Void)?
 
@@ -160,8 +103,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         let sm = PetStateMachine(now: now, sleepTimeoutSeconds: prefs.sleepTimeoutSeconds)
 
         self.preferences = prefs
-        self.sleepTimeoutSeconds = prefs.sleepTimeoutSeconds
-        self.tuning = prefs.motionTuning
         self.accentColorHex = prefs.accentColorHex
         self.keystrokeCounter = counter
         self.agentTracker = aTracker
@@ -183,14 +124,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         TewTheme.applyAccentHex(prefs.accentColorHex)
         menuBar.setAccentColor(prefs.accentColorHex == nil ? nil : TewTheme.accentNSColor)
 
-        // Restore persisted motion overrides (didSet re-applies environment;
-        // equality guards there prevent redundant preference saves).
-        if prefs.overrideReduceMotion != nil {
-            overrideReduceMotion = prefs.overrideReduceMotion
-        }
-        if prefs.overrideLowPowerMode != nil {
-            overrideLowPowerMode = prefs.overrideLowPowerMode
-        }
         refreshInstalledAgentHooks()
         syncPreferencesToSubsystems()
         applyMotionEnvironment()
@@ -212,7 +145,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         hotkeyManager.shutdown()
         displayLink?.invalidate()
         displayLink = nil
-        displayLinkActive = false
         inputMonitor.shutdown()
         menuBar.shutdown()
         if let obs = reduceMotionObserver {
@@ -263,14 +195,7 @@ final class PetCoordinator: NSObject, ObservableObject {
         ensureDisplayLinkRunning()
     }
 
-    func triggerPersonalBest() {
-        let now = ProcessInfo.processInfo.systemUptime
-        stateMachine.triggerNewPersonalBest(at: now)
-        ensureDisplayLinkRunning()
-    }
-
     func sleepNow() {
-        useManualSlider = false
         let now = ProcessInfo.processInfo.systemUptime
         stateMachine.forceSleep(at: now)
         ensureDisplayLinkRunning()
@@ -315,7 +240,7 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
 
         hotkeyManager.onOpenTew = { [weak self] in
-            self?.onOpenPreviewRequested?()
+            self?.onOpenSettingsRequested?()
         }
 
         agentSocket.onPacket = { [weak self] packet in
@@ -324,9 +249,6 @@ final class PetCoordinator: NSObject, ObservableObject {
 
         menuBar.onLeftClick = { [weak self] in
             self?.onTogglePopoverRequested?()
-        }
-        menuBar.onOpenPreview = { [weak self] in
-            self?.onOpenPreviewRequested?()
         }
         menuBar.onOpenIslandSettings = { [weak self] in
             self?.onOpenIslandSettingsRequested?()
@@ -389,9 +311,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         menuBar.setShowKeystrokeCount(preferences.showKeystrokeCountInMenuBar)
         menuBar.setKeystrokeCount(keystrokeCounter.currentTotalKeystrokes)
         stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
-        if sleepTimeoutSeconds != preferences.sleepTimeoutSeconds {
-            sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
-        }
 
         let sprite = activeSpriteSelection
         menuBar.setSpriteSelection(sprite)
@@ -493,7 +412,6 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     private func applyMotionEnvironment() {
         stateMachine.reduceMotion = effectiveReduceMotion
-        stateMachine.tuning = tuning
         updateFrameRateRange()
     }
 
@@ -513,14 +431,12 @@ final class PetCoordinator: NSObject, ObservableObject {
             displayLink = link
             updateFrameRateRange()
             link.add(to: .main, forMode: .common)
-            displayLinkActive = true
         }
     }
 
     private func pauseDisplayLinkForSleep() {
         displayLink?.invalidate()
         displayLink = nil
-        displayLinkActive = false
         inputMonitor.setSleeping(true)
         menuBar.enterNativeSleep(reduceMotion: effectiveReduceMotion)
         for renderer in previewRenderers.values {
@@ -545,9 +461,8 @@ final class PetCoordinator: NSObject, ObservableObject {
             renderer.render(snapshot: snap)
         }
 
-        metricsCounter += 1
-        if metricsCounter % 30 == 0 {
-            sampleSelfProcessMetrics()
+        frameCounter += 1
+        if frameCounter % 30 == 0 {
             if isPopoverOpen {
                 refreshKeystrokeSnapshot()
                 if preferences.agentTrackingEnabled {
@@ -575,32 +490,5 @@ final class PetCoordinator: NSObject, ObservableObject {
         keystrokeDirty = false
         lastKeystrokePersistTime = now
         TewStorage.saveKeystrokeStats(keystrokeCounter.exportPersisted())
-    }
-
-    private func sampleSelfProcessMetrics() {
-        let nowWall = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        var rusage = rusage_info_v4()
-        let rc = withUnsafeMutablePointer(to: &rusage) { ptr in
-            ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rusagePtr in
-                proc_pid_rusage(getpid(), RUSAGE_INFO_V4, rusagePtr)
-            }
-        }
-        let cpuNs: UInt64 = (rc == 0) ? (rusage.ri_user_time + rusage.ri_system_time) : 0
-        if lastWallNs > 0 && nowWall > lastWallNs && cpuNs >= lastCpuNs {
-            liveCPUPercent = (Double(cpuNs - lastCpuNs) / Double(nowWall - lastWallNs)) * 100.0
-        }
-        lastWallNs = nowWall
-        lastCpuNs = cpuNs
-
-        var vmInfo = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<natural_t>.stride)
-        let kr = withUnsafeMutablePointer(to: &vmInfo) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
-            }
-        }
-        if kr == KERN_SUCCESS {
-            liveMemoryMB = Double(vmInfo.phys_footprint) / (1024.0 * 1024.0)
-        }
     }
 }

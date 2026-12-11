@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 enum SettingsTab: String, CaseIterable, Identifiable {
     case customization = "Pet & Sprites"
     case agents = "AI Agents"
-    case motion = "Motion & Preview"
 
     var id: String { rawValue }
 }
@@ -58,8 +57,6 @@ struct SettingsWindowView: View {
                 customizationTab
             case .agents:
                 agentsTab
-            case .motion:
-                AnimationPreviewWindowView(coordinator: coordinator, inputMonitor: inputMonitor)
             }
 
             Rectangle()

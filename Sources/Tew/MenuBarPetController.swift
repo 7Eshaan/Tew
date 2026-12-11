@@ -10,7 +10,6 @@ final class MenuBarPetController: NSResponder {
 
     var onLeftClick: (() -> Void)?
     var onPetGesture: (() -> Void)?
-    var onOpenPreview: (() -> Void)?
     var onOpenIslandSettings: (() -> Void)?
     var onSleepNow: (() -> Void)?
     var onQuit: (() -> Void)?
@@ -206,7 +205,6 @@ final class MenuBarPetController: NSResponder {
     private func showContextMenu(from button: NSStatusBarButton) {
         let menu = NSMenu()
         menu.addItem(withTitle: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: "")
-        menu.addItem(withTitle: "Animation Preview & Tuning...", action: #selector(menuOpenPreview), keyEquivalent: "")
         menu.addItem(withTitle: "Pet Tew", action: #selector(menuPet), keyEquivalent: "")
         menu.addItem(withTitle: "Sleep Now", action: #selector(menuSleep), keyEquivalent: "")
         menu.addItem(.separator())
@@ -220,7 +218,6 @@ final class MenuBarPetController: NSResponder {
     }
 
     @objc private func menuOpenSettings() { onOpenIslandSettings?() }
-    @objc private func menuOpenPreview() { onOpenPreview?() }
     @objc private func menuPet() { onPetGesture?() }
     @objc private func menuSleep() { onSleepNow?() }
     @objc private func menuQuit() { onQuit?() }

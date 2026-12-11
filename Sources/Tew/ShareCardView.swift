@@ -7,7 +7,6 @@ struct ShareDayWindowView: View {
     @State private var renderedImage: NSImage?
     @State private var statusMessage: String?
     @State private var errorMessage: String?
-    @State private var isExporting: Bool = false
 
     private var cardData: ShareCardData {
         let stats = coordinator.keystrokeSnapshot
@@ -53,16 +52,6 @@ struct ShareDayWindowView: View {
                 }
 
                 Spacer()
-
-                Button("Export GIF…") {
-                    exportGIF()
-                }
-                .disabled(isExporting)
-
-                Button("Export Video (.mp4)…") {
-                    exportMP4()
-                }
-                .disabled(isExporting)
             }
 
             if let statusMessage {
@@ -124,47 +113,6 @@ struct ShareDayWindowView: View {
                 statusMessage = "Saved PNG to \(url.lastPathComponent)."
             } catch {
                 errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func exportGIF() {
-        errorMessage = nil
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.gif]
-        panel.nameFieldStringValue = "Tew-\(coordinator.preferences.petName).gif"
-        if panel.runModal() == .OK, let url = panel.url {
-            isExporting = true
-            let selection = coordinator.activeSpriteSelection
-            Task {
-                do {
-                    try await PetSnapshotRenderer.exportTypingGIF(selection: selection, to: url)
-                    statusMessage = "Exported looping GIF to \(url.lastPathComponent)."
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-                isExporting = false
-            }
-        }
-    }
-
-    private func exportMP4() {
-        errorMessage = nil
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.mpeg4Movie]
-        panel.nameFieldStringValue = "Tew-\(coordinator.preferences.petName).mp4"
-        if panel.runModal() == .OK, let url = panel.url {
-            isExporting = true
-            let selection = coordinator.activeSpriteSelection
-            let name = coordinator.preferences.petName
-            Task {
-                do {
-                    try await PetSnapshotRenderer.exportTypingVideo(selection: selection, petName: name, to: url)
-                    statusMessage = "Exported MP4 video to \(url.lastPathComponent)."
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-                isExporting = false
             }
         }
     }

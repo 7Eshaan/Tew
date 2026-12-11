@@ -11,7 +11,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var islandContentHeight: CGFloat = 68
     private var islandClickMonitor: Any?
     private var islandGlobalClickMonitor: Any?
-    private var previewWindow: NSWindow?
+    private var settingsWindow: NSWindow?
     private var shareWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var hiddenMenuBarWindow: NSWindow?
@@ -27,16 +27,16 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let args = ProcessInfo.processInfo.arguments
-        let isEphemeral = args.contains("--verify-sleep") || args.contains(where: { $0.hasPrefix("--export-demo-gif=") })
+        let isEphemeral = args.contains("--verify-sleep")
         coordinator = PetCoordinator(ephemeral: isEphemeral)
         coordinator.onTogglePopoverRequested = { [weak self] in
             self?.togglePopover()
         }
-        coordinator.onOpenPreviewRequested = { [weak self] in
+        coordinator.onOpenSettingsRequested = { [weak self] in
             self?.closePopover()
-            self?.showPreviewWindow()
+            self?.showSettingsWindow()
         }
-        coordinator.onOpenSharePreviewRequested = { [weak self] in
+        coordinator.onOpenShareRequested = { [weak self] in
             self?.showShareWindow()
         }
         coordinator.onOpenIslandSettingsRequested = { [weak self] in
@@ -49,7 +49,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         coordinator.onOpenAgentsSettingsRequested = { [weak self] in
             self?.closePopover()
-            self?.showPreviewWindow(initialTab: .agents)
+            self?.showSettingsWindow(initialTab: .agents)
         }
 
         screenObserver = NotificationCenter.default.addObserver(
@@ -88,19 +88,8 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        if let gifOutPath = args.first(where: { $0.hasPrefix("--export-demo-gif=") })?
-            .replacingOccurrences(of: "--export-demo-gif=", with: "") {
-            let url = URL(fileURLWithPath: gifOutPath)
-            let selection = coordinator.activeSpriteSelection
-            Task {
-                try? await PetSnapshotRenderer.exportTypingGIF(selection: selection, to: url)
-                NSApp.terminate(nil)
-            }
-            return
-        }
-
-        if args.contains("--preview") {
-            showPreviewWindow()
+        if args.contains("--settings") {
+            showSettingsWindow()
         } else if !args.contains("--background") {
             if !coordinator.preferences.hasCompletedOnboarding {
                 showOnboardingWindow()
@@ -154,11 +143,11 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 },
                 onOpenAgentSettings: { [weak self] in
                     self?.closePopover()
-                    self?.showPreviewWindow(initialTab: .agents)
+                    self?.showSettingsWindow(initialTab: .agents)
                 },
                 onOpenSettings: { [weak self] in
                     self?.closePopover()
-                    self?.showPreviewWindow()
+                    self?.showSettingsWindow()
                 },
                 onQuit: {
                     NSApp.terminate(nil)
@@ -279,7 +268,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: - Windows
 
-    func showPreviewWindow(initialTab: SettingsTab = .customization) {
+    func showSettingsWindow(initialTab: SettingsTab = .customization) {
         let view = SettingsWindowView(
             coordinator: coordinator,
             inputMonitor: coordinator.inputMonitor,
@@ -295,7 +284,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // Recreate content on every show (like Share/Onboarding) so the
         // initial tab is honoured even if the window already exists.
-        if let win = previewWindow {
+        if let win = settingsWindow {
             win.contentView = hosting
             win.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -318,7 +307,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         win.center()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        previewWindow = win
+        settingsWindow = win
     }
 
     func showShareWindow() {
@@ -395,7 +384,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             reason: reason,
             onOpenSettings: { [weak self] in
                 self?.hiddenMenuBarWindow?.close()
-                self?.showPreviewWindow()
+                self?.showSettingsWindow()
             },
             onDismiss: { [weak self] in
                 self?.hiddenMenuBarWindow?.close()
@@ -425,16 +414,22 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func runSmokeVerification() async {
-        coordinator.sleepTimeoutSeconds = 2.0
-        coordinator.manualKPM = 650.0
-        coordinator.useManualSlider = true
-        try? await Task.sleep(for: .seconds(2.0))
-        let typingSnap = coordinator.snapshot
-        let typingCPU = coordinator.liveCPUPercent
-        let typingMem = coordinator.liveMemoryMB
-        let typingDisplayLink = coordinator.displayLinkActive
+        coordinator.stateMachine.sleepTimeoutSeconds = 2.0
 
-        coordinator.useManualSlider = false
+        // Simulate fast typing (~750 KPM) with real synthetic key events.
+        let typingTask = Task { @MainActor [weak self] in
+            var isLeft = true
+            while !Task.isCancelled {
+                guard let self else { break }
+                self.coordinator.triggerTap(isLeft: isLeft)
+                isLeft.toggle()
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+        try? await Task.sleep(for: .seconds(2.0))
+        typingTask.cancel()
+        let typingSnap = coordinator.snapshot
+
         try? await Task.sleep(for: .seconds(6.0))
 
         let sleepWallStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
@@ -452,20 +447,16 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let asleepCPU = (Double(cpuDelta) / Double(max(1, sleepWallEnd - sleepWallStart))) * 100.0
 
         let asleepSnap = coordinator.snapshot
-        let asleepDisplayLink = coordinator.displayLinkActive
-        let asleepMem = coordinator.liveMemoryMB
 
         print(String(
-            format: "TYPING state=%@ kpm=%.1f cpu=%.3f%% mem=%.2fMB displayLink=%@",
-            typingSnap.state.rawValue, typingSnap.liveKPM, typingCPU, typingMem, String(typingDisplayLink)
+            format: "TYPING state=%@ kpm=%.1f",
+            typingSnap.state.rawValue, typingSnap.liveKPM
         ))
         print(String(
-            format: "ASLEEP state=%@ isFullyAsleep=%@ displayLink=%@ cpu=%.4f%% mem=%.2fMB",
+            format: "ASLEEP state=%@ isFullyAsleep=%@ cpu=%.4f%%",
             asleepSnap.state.rawValue,
             String(coordinator.stateMachine.isFullyAsleep),
-            String(asleepDisplayLink),
-            asleepCPU,
-            asleepMem
+            asleepCPU
         ))
         fflush(stdout)
     }

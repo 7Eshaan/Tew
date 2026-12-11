@@ -9,8 +9,7 @@ let package = Package(
     products: [
         .library(name: "TewCore", targets: ["TewCore"]),
         .executable(name: "Tew", targets: ["Tew"]),
-        .executable(name: "TewHook", targets: ["TewHook"]),
-        .executable(name: "TewSpike", targets: ["TewSpike"])
+        .executable(name: "TewHook", targets: ["TewHook"])
     ],
     targets: [
         .target(
@@ -23,7 +22,6 @@ let package = Package(
             path: "Sources/Tew",
             linkerSettings: [
                 .linkedFramework("AppKit"),
-                .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("QuartzCore"),
@@ -36,20 +34,6 @@ let package = Package(
             name: "TewHook",
             dependencies: ["TewCore"],
             path: "Sources/TewHook"
-        ),
-        .executableTarget(
-            name: "TewSpike",
-            dependencies: ["TewCore"],
-            path: "Sources/TewSpike",
-            linkerSettings: [
-                .linkedFramework("AppKit"),
-                .linkedFramework("Carbon"),
-                .linkedFramework("ImageIO"),
-                .linkedFramework("QuartzCore"),
-                .linkedFramework("CoreGraphics"),
-                .linkedFramework("ServiceManagement"),
-                .linkedFramework("SwiftUI")
-            ]
         ),
         .testTarget(
             name: "TewCoreTests",

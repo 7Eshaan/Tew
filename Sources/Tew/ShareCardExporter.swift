@@ -1,11 +1,8 @@
 import AppKit
-@preconcurrency import AVFoundation
 import CoreGraphics
-import ImageIO
 import QuartzCore
 import SwiftUI
 import TewCore
-import UniformTypeIdentifiers
 
 struct ShareCardData: Sendable {
     let petName: String
@@ -62,7 +59,7 @@ struct ShareCardData: Sendable {
     }
 }
 
-/// Renders a crisp static CGImage snapshot of the current sprite for Share Card & GIF/MP4 export.
+/// Renders a crisp static CGImage snapshot of the current sprite for the Share Card.
 @MainActor
 enum PetSnapshotRenderer {
     static func renderPetImage(
@@ -103,173 +100,6 @@ enum PetSnapshotRenderer {
         return NSImage(cgImage: cg, size: size)
     }
 
-    /// Exports a smooth looping animated GIF of the pet typing (60 frames @ 24fps = 2.5s loop).
-    /// Async with a yield per frame so the UI stays responsive during export.
-    static func exportTypingGIF(
-        selection: SpriteSelection,
-        to destinationURL: URL,
-        size: CGSize = CGSize(width: 340, height: 220),
-        scale: CGFloat = 2.0
-    ) async throws {
-        let fps = 24.0
-        let frameCount = 60
-        let frameDelay = 1.0 / fps
-
-        guard let dest = CGImageDestinationCreateWithURL(
-            destinationURL as CFURL,
-            UTType.gif.identifier as CFString,
-            frameCount,
-            nil
-        ) else {
-            throw NSError(domain: "TewExport", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to initialize GIF encoder."])
-        }
-
-        let gifProps = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary
-        CGImageDestinationSetProperties(dest, gifProps)
-
-        let frameProps = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: frameDelay]] as CFDictionary
-
-        let renderer = PetLayerRenderer(size: size, scale: scale, style: .fullColor)
-        renderer.setSpriteSelection(selection)
-        let sm = PetStateMachine(now: 0)
-        sm.manualSliderKPM = 480.0
-
-        let pw = Int(size.width * scale)
-        let ph = Int(size.height * scale)
-        let cs = CGColorSpaceCreateDeviceRGB()
-
-        for i in 0..<frameCount {
-            let t = Double(i) * frameDelay
-            if i == 36 {
-                sm.triggerNewPersonalBest(at: t)
-            }
-            let snap = sm.step(at: t)
-            renderer.render(snapshot: snap)
-
-            guard let ctx = CGContext(
-                data: nil,
-                width: pw,
-                height: ph,
-                bitsPerComponent: 8,
-                bytesPerRow: pw * 4,
-                space: cs,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { continue }
-
-            // Deep-space dark background card for crisp GIF palette
-            ctx.setFillColor(NSColor(srgbRed: 0.02, green: 0.02, blue: 0.02, alpha: 1.0).cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: pw, height: ph))
-            ctx.scaleBy(x: scale, y: scale)
-            renderer.rootLayer.render(in: ctx)
-            if let cg = ctx.makeImage() {
-                CGImageDestinationAddImage(dest, cg, frameProps)
-            }
-            await Task.yield()
-        }
-
-        guard CGImageDestinationFinalize(dest) else {
-            throw NSError(domain: "TewExport", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize GIF file."])
-        }
-    }
-
-    /// Exports a crisp 1080x720 H.264 MP4 video of the pet typing (3.0s @ 30fps).
-    static func exportTypingVideo(
-        selection: SpriteSelection,
-        petName: String,
-        to destinationURL: URL
-    ) async throws {
-        try? FileManager.default.removeItem(at: destinationURL)
-        let width = 720
-        let height = 480
-        let fps: Int32 = 30
-        let totalFrames = 90
-
-        let writer = try AVAssetWriter(outputURL: destinationURL, fileType: .mp4)
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height
-        ]
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        input.expectsMediaDataInRealTime = false
-
-        let attrs: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height
-        ]
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: attrs)
-        writer.add(input)
-
-        guard writer.startWriting() else {
-            throw writer.error ?? NSError(domain: "TewExport", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to start MP4 writer."])
-        }
-        writer.startSession(atSourceTime: .zero)
-
-        let renderer = PetLayerRenderer(size: CGSize(width: 360, height: 240), scale: 2.0, style: .fullColor)
-        renderer.setSpriteSelection(selection)
-        let sm = PetStateMachine(now: 0)
-        sm.manualSliderKPM = 540.0
-        let cs = CGColorSpaceCreateDeviceRGB()
-
-        for frameIdx in 0..<totalFrames {
-            // Bounded wait: bail out (instead of hanging forever) if the
-            // writer fails or stalls.
-            var waitAttempts = 0
-            while !input.isReadyForMoreMediaData {
-                if writer.status == .failed {
-                    throw writer.error ?? NSError(domain: "TewExport", code: 5, userInfo: [NSLocalizedDescriptionKey: "MP4 writer failed while waiting for media data."])
-                }
-                guard waitAttempts < 2000 else {
-                    throw NSError(domain: "TewExport", code: 6, userInfo: [NSLocalizedDescriptionKey: "MP4 writer stalled waiting for media data."])
-                }
-                waitAttempts += 1
-                try? await Task.sleep(for: .milliseconds(5))
-            }
-
-            let t = Double(frameIdx) / Double(fps)
-            if frameIdx == 45 {
-                sm.triggerNewPersonalBest(at: t)
-            }
-            let snap = sm.step(at: t)
-            renderer.render(snapshot: snap)
-
-            guard let pool = adaptor.pixelBufferPool else { continue }
-            var pixelBufferOut: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBufferOut)
-            guard let px = pixelBufferOut else { continue }
-
-            CVPixelBufferLockBaseAddress(px, [])
-            if let base = CVPixelBufferGetBaseAddress(px),
-               let ctx = CGContext(
-                data: base,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: CVPixelBufferGetBytesPerRow(px),
-                space: cs,
-                bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-               ) {
-                ctx.setFillColor(NSColor(srgbRed: 0.02, green: 0.02, blue: 0.02, alpha: 1.0).cgColor)
-                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-
-                ctx.saveGState()
-                ctx.scaleBy(x: 2.0, y: 2.0)
-                renderer.rootLayer.render(in: ctx)
-                ctx.restoreGState()
-            }
-            CVPixelBufferUnlockBaseAddress(px, [])
-
-            let pts = CMTime(value: CMTimeValue(frameIdx), timescale: fps)
-            adaptor.append(px, withPresentationTime: pts)
-        }
-
-        input.markAsFinished()
-        await writer.finishWriting()
-        if writer.status == .failed {
-            throw writer.error ?? NSError(domain: "TewExport", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize MP4 video."])
-        }
-    }
 }
 
 struct ShareCardCanvas: View {

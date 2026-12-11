@@ -13,7 +13,7 @@ A tiny, 100% native Swift 6 menu bar pet for macOS 14+ that reacts to your typin
 - **Permission-Free Out of the Box:** The pet reacts immediately using `CGEventSource.counterForEventType`, and the UI shows counting as inactive. Granting **Input Monitoring** unlocks left/right paws and precise keystroke counting (all-time total, today's count, live KPM, best burst, and day streaks) via a listen-only event tap — no counts are recorded until permission is granted. Optionally pin the all-time keystroke count beside the pet in the menu bar (toggle in the panel; the counter can be reset from the Keystrokes card).
 - **AI Coding Agents (Off by Default):** Official lifecycle hooks/plugins for **Claude Code**, **Codex**, **Cursor**, **Antigravity**, and **OpenCode** — shows a tiny laptop when working, waves with an amber dot when waiting on you, celebrates completion, and tracks active session & daily agent time. Right-click the pet → **Settings…** opens a compact settings page right inside the island (full setup with exact diffs in the Settings window).
 - **Custom Sprite Packs:** Switch between the 3 built-in pets with live animated previews, or drag-and-drop custom folders validated against [docs/SPRITE_PACK_FORMAT.md](docs/SPRITE_PACK_FORMAT.md).
-- **Share My Day:** One-click Share Card PNG + X post draft, plus looping GIF and `.mp4` video export.
+- **Share My Day:** One-click Share Card PNG + X post draft.
 - **Ultra-Lightweight:** Core Animation layers on `NSStatusBarButton` (no Electron, no web views, `~0.00%` CPU and zero active display-link timers while asleep, `~14 MB` memory).
 
 ---

@@ -42,7 +42,7 @@ public enum IdleSubAction: Sendable, Equatable {
 
 public struct PetRenderSnapshot: Sendable, Equatable {
     public var state: PetState
-    /// Measured keystroke rate from the activity tracker (keys/sec × 60), or the preview slider value.
+    /// Measured keystroke rate from the activity tracker (keys/sec × 60).
     public var liveKPM: Double
     public var liveKeysPerSecond: Double
     public var intensity: Double          // 0.0 ... 1.0+ continuous
@@ -78,9 +78,6 @@ public final class PetStateMachine: @unchecked Sendable {
     // coordinator, which owns the CADisplayLink; the state machine itself
     // only needs reduceMotion.
 
-    /// When non-nil, overrides the live keyboard rate (in KPM) for the Animation Preview Window slider.
-    public var manualSliderKPM: Double? = nil
-
     /// Current aggregate AI agent lifecycle state (only active when agent tracking is enabled).
     public var agentState: AgentLifecycleState = .idle {
         didSet {
@@ -110,10 +107,6 @@ public final class PetStateMachine: @unchecked Sendable {
     // Override temporary states (waking, winded, petted, newPersonalBest)
     private var timedOverlayUntil: TimeInterval = 0
     private var timedOverlayKind: PetState?
-
-    // Synthetic slider tap generator
-    private var syntheticTapAccumulator: Double = 0
-    private var syntheticPawLeft: Bool = true
 
     // Smooth visual blend channels
     private var sleepBlend: Double = 0.0
@@ -147,7 +140,7 @@ public final class PetStateMachine: @unchecked Sendable {
 
     /// True when the pet is fully settled in `.sleeping` and app timers/displayLink can pause.
     public var isFullyAsleep: Bool {
-        state == .sleeping && sleepBlend > 0.99 && manualSliderKPM == nil && agentState == .idle
+        state == .sleeping && sleepBlend > 0.99 && agentState == .idle
     }
 
     public func recordKeyEvent(_ event: ReducedKeyEvent) {
@@ -212,7 +205,6 @@ public final class PetStateMachine: @unchecked Sendable {
     }
 
     public func forceSleep(at now: TimeInterval) {
-        manualSliderKPM = nil
         activityTracker.reset(at: now)
         timedOverlayKind = nil
         reachedFrenzyRecently = false
@@ -237,32 +229,10 @@ public final class PetStateMachine: @unchecked Sendable {
         lastStepTime = now
         continuousPhase += dt
 
-        // 1. Determine live KPM / keys-per-second (either live keyboard or preview slider)
-        let effectiveKPS: Double
-        let effectiveKPM: Double
-        if let sliderKPM = manualSliderKPM {
-            effectiveKPM = max(0, sliderKPM)
-            effectiveKPS = effectiveKPM / 60.0
-            if effectiveKPM > 5.0 {
-                lastActivityTime = now
-                if state == .sleeping {
-                    wakeUp(at: now, withInitialTap: nil)
-                }
-                syntheticTapAccumulator += dt * effectiveKPS
-                while syntheticTapAccumulator >= 1.0 {
-                    syntheticTapAccumulator -= 1.0
-                    syntheticPawLeft.toggle()
-                    let intensity = min(1.3, effectiveKPS / 10.0)
-                    motion.triggerPawTap(isLeft: syntheticPawLeft, intensity: intensity, tuning: tuning, reduceMotion: reduceMotion)
-                }
-            } else {
-                syntheticTapAccumulator = 0
-            }
-        } else {
-            activityTracker.step(dt: dt, at: now)
-            effectiveKPS = activityTracker.smoothedKeysPerSecond
-            effectiveKPM = activityTracker.smoothedKPM
-        }
+        // 1. Live typing rate from the activity tracker.
+        activityTracker.step(dt: dt, at: now)
+        let effectiveKPS = activityTracker.smoothedKeysPerSecond
+        let effectiveKPM = activityTracker.smoothedKPM
 
         // 2. State transitions (smooth, priority-ordered)
         if let overlay = timedOverlayKind, now < timedOverlayUntil {
@@ -312,7 +282,7 @@ public final class PetStateMachine: @unchecked Sendable {
                         laptopTapLeft.toggle()
                         motion.triggerPawTap(isLeft: laptopTapLeft, intensity: 0.35, tuning: tuning, reduceMotion: reduceMotion)
                     }
-                } else if now - lastActivityTime >= sleepTimeoutSeconds && manualSliderKPM == nil {
+                } else if now - lastActivityTime >= sleepTimeoutSeconds {
                     if state != .sleeping { transition(to: .sleeping, at: now) }
                 } else {
                     if state != .idle { transition(to: .idle, at: now) }

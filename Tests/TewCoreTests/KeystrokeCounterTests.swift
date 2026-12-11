@@ -178,30 +178,6 @@ struct KeystrokeCounterTests {
         #expect(decoded == prefs)
     }
 
-    @Test("Preferences round-trip persisted tuning and motion overrides")
-    func preferencesTuningRoundTrip() throws {
-        let tuning = MotionTuning(squashStrength: 1.4, tuftStiffness: 200, tuftDamping: 9.0, anticipationStrength: 0.7)
-        let prefs = TewPreferences(
-            petName: "Sprout",
-            motionTuning: tuning,
-            overrideReduceMotion: true,
-            overrideLowPowerMode: nil
-        )
-        let data = try JSONEncoder().encode(prefs)
-        let decoded = try JSONDecoder().decode(TewPreferences.self, from: data)
-        #expect(decoded == prefs)
-        #expect(decoded.motionTuning == tuning)
-        #expect(decoded.overrideReduceMotion == true)
-        #expect(decoded.overrideLowPowerMode == nil)
-
-        // Legacy payloads without the new keys still decode with defaults.
-        let legacy = #"{"petName":"Old","hasCompletedOnboarding":true}"#
-        let legacyDecoded = try JSONDecoder().decode(TewPreferences.self, from: Data(legacy.utf8))
-        #expect(legacyDecoded.petName == "Old")
-        #expect(legacyDecoded.motionTuning == .default)
-        #expect(legacyDecoded.overrideReduceMotion == nil)
-    }
-
     @Test("Preferences round-trip custom accent hex, legacy payload defaults to nil")
     func preferencesAccentRoundTrip() throws {
         let custom = TewPreferences(accentColorHex: "#FF8FA3")
