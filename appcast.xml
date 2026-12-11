@@ -9,14 +9,14 @@
          Sparkle EdDSA keypair and signs the release (see docs/SHIPPING.md).
          Tew's built-in checker only reads version + enclosure URL for now. -->
     <item>
-      <title>Version 0.1.0</title>
-      <pubDate>Thu, 10 Dec 2026 12:00:00 +0000</pubDate>
+      <title>Version 0.2.0</title>
+      <pubDate>Fri, 11 Dec 2026 17:40:39 +0000</pubDate>
       <enclosure
-        url="https://github.com/7Eshaan/Tew/releases/download/v0.1.0/Tew-0.1.0.dmg"
-        sparkle:version="1"
-        sparkle:shortVersionString="0.1.0"
+        url="https://github.com/7Eshaan/Tew/releases/download/v0.2.0/Tew-0.2.0.dmg"
+        sparkle:version="2"
+        sparkle:shortVersionString="0.2.0"
         sparkle:edSignature="REPLACE_WITH_SPARKLE_SIGN_UPDATE_SIGNATURE"
-        length="0"
+        length="2571669"
         type="application/octet-stream" />
     </item>
   </channel>

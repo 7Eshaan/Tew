@@ -1,6 +1,6 @@
 cask "tew" do
-  version "0.1.0"
-  sha256 "3e7f474f968db0e86569e2a9e3f94d578c0d8b75dc798ea851f6ecc85caa01fb"
+  version "0.2.0"
+  sha256 "08c00e4b3e1897a16d8e40013bd388be3eac12c85154d2e5b661e58b68860406"
 
   url "https://github.com/7Eshaan/Tew/releases/download/v#{version}/Tew-#{version}.zip"
   name "Tew"
