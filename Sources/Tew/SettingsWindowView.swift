@@ -48,17 +48,10 @@ struct SettingsWindowView: View {
         ZStack {
         TewBackground()
         VStack(spacing: 0) {
-            Picker("", selection: $selectedTab) {
-                ForEach(SettingsTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
-
-            Divider()
+            tabBar
+                .padding(.horizontal, 16)
+                .padding(.top, 34)
+                .padding(.bottom, 10)
 
             switch selectedTab {
             case .customization:
@@ -69,48 +62,54 @@ struct SettingsWindowView: View {
                 AnimationPreviewWindowView(coordinator: coordinator, inputMonitor: inputMonitor)
             }
 
-            Divider()
+            Rectangle()
+                .fill(TewTheme.creme.opacity(0.08))
+                .frame(height: 1)
 
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
                     TewSwitch(isOn: Binding(
                         get: { loginService.isEnabled },
                         set: { loginService.setEnabled($0) }
                     ), accessibilityLabelText: "Launch at login")
                     Text("Launch at login")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(TewTheme.textPrimary)
+                        .lineLimit(1)
                 }
 
                 if loginService.requiresApproval {
                     Button("Approve in Settings") {
                         loginService.openLoginItemsSettings()
                     }
-                    .controlSize(.mini)
+                    .buttonStyle(TewSecondaryButtonStyle(compact: true))
                 }
 
                 Spacer()
 
                 Text(updateChecker.statusMessage)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(TewTheme.textTertiary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
 
                 if updateChecker.availableDownloadURL != nil {
                     Button("Download Update") {
                         updateChecker.openDownloadPage()
                     }
-                    .controlSize(.small)
+                    .buttonStyle(TewPrimaryButtonStyle(compact: true))
                 }
 
                 Button(updateChecker.isChecking ? "Checking…" : "Check for Updates") {
                     updateChecker.checkForUpdates()
                 }
                 .disabled(updateChecker.isChecking)
-                .controlSize(.small)
+                .buttonStyle(TewSecondaryButtonStyle(compact: true))
 
                 Button("Welcome Tour") {
                     onShowOnboarding()
                 }
-                .controlSize(.small)
+                .buttonStyle(TewSecondaryButtonStyle(compact: true))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -119,6 +118,46 @@ struct SettingsWindowView: View {
         }
         .preferredColorScheme(.dark)
         .tint(TewTheme.accent)
+    }
+
+    /// Island-style tab bar: pills on a hairline tile, accent only on the
+    /// selected pill's stroke — no system segmented control.
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(SettingsTab.allCases) { tab in
+                let isSelected = selectedTab == tab
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    Text(tab.rawValue)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(isSelected ? TewTheme.textPrimary : TewTheme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(isSelected ? TewTheme.cardFillStrong : Color.clear)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(isSelected ? TewTheme.accent.opacity(0.55) : Color.clear, lineWidth: 1)
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(TewTheme.creme.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(TewTheme.creme.opacity(0.12), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Tab 1: Pet & Sprites
@@ -138,30 +177,26 @@ struct SettingsWindowView: View {
                 .frame(width: 210, height: 132)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Name")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                    TewSectionLabel("Name")
                     TextField("Pet name", text: $coordinator.preferences.petName)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(TewTextFieldStyle())
                         .frame(width: 220)
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         Button("Tap Left") { coordinator.triggerTap(isLeft: true) }
                         Button("Tap Right") { coordinator.triggerTap(isLeft: false) }
                         Button("Pet") { coordinator.triggerPetted() }
                     }
-                    .controlSize(.small)
+                    .buttonStyle(TewSecondaryButtonStyle(compact: true))
 
                     Text("Switch sprites below with live preview.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(TewTheme.textTertiary)
                 }
                 Spacer()
             }
 
-            Text("Built-in Sprites")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
+            TewSectionLabel("Built-in Sprites")
 
             HStack(spacing: 10) {
                 ForEach(BuiltInSpriteID.allCases) { sprite in
@@ -180,11 +215,11 @@ struct SettingsWindowView: View {
                                 )
                                 .frame(height: 64)
                                 Text(sprite.displayName)
-                                    .font(.callout.weight(.semibold))
+                                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                                     .foregroundStyle(TewTheme.textPrimary)
                                 Text(sprite.tagline)
-                                    .font(.caption2)
-                                    .foregroundStyle(TewTheme.creme.opacity(0.55))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(TewTheme.textTertiary)
                                     .multilineTextAlignment(.leading)
                                     .lineLimit(2)
                             }
@@ -197,7 +232,13 @@ struct SettingsWindowView: View {
             }
 
             // Custom Sprite Packs + Drag & Drop
-            GroupBox("Custom Sprite Packs (manifest.json + PNG frames or vector colors)") {
+            VStack(alignment: .leading, spacing: 8) {
+                TewSectionLabel("Custom Sprite Packs")
+                Text("manifest.json + PNG frames or vector colors")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(TewTheme.textTertiary)
+
+                TewTile {
                 VStack(alignment: .leading, spacing: 10) {
                     if !spriteManager.installedPacks.isEmpty {
                         ForEach(spriteManager.installedPacks, id: \.manifest.id) { pack in
@@ -206,14 +247,15 @@ struct SettingsWindowView: View {
                                 Button {
                                     coordinator.preferences.selectedCustomSpriteID = pack.manifest.id
                                 } label: {
-                                    HStack {
+                                    HStack(spacing: 7) {
                                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(isSelected ? TewTheme.accent : .secondary)
+                                            .foregroundStyle(isSelected ? TewTheme.accent : TewTheme.textTertiary)
                                         Text(pack.manifest.name)
-                                            .font(.callout.weight(.medium))
+                                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                                            .foregroundStyle(TewTheme.textPrimary)
                                         Text("(\(pack.manifest.kind.rawValue))")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(TewTheme.textTertiary)
                                     }
                                 }
                                 .buttonStyle(.plain)
@@ -228,15 +270,15 @@ struct SettingsWindowView: View {
                                         .font(.caption)
                                 }
                                 .buttonStyle(.plain)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(TewTheme.textTertiary)
                             }
                         }
                     }
 
                     ZStack {
-                        RoundedRectangle(cornerRadius: 10)
+                        RoundedRectangle(cornerRadius: 12)
                             .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                            .foregroundStyle(isDropTargeted ? TewTheme.accent : Color.secondary.opacity(0.4))
+                            .foregroundStyle(isDropTargeted ? TewTheme.accent : TewTheme.creme.opacity(0.3))
                             .background(
                                 RoundedRectangle(cornerRadius: 10)
                                     .fill(isDropTargeted ? TewTheme.creme.opacity(0.08) : Color.clear)
@@ -245,19 +287,20 @@ struct SettingsWindowView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "folder.badge.plus")
                                 .font(.title2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(TewTheme.textSecondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Drop a sprite pack folder here")
-                                    .font(.callout.weight(.medium))
+                                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                                    .foregroundStyle(TewTheme.textPrimary)
                                 Text("Validated safely (PNG/JPG/TIFF frames or JSON vector palette; no executable code).")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(TewTheme.textTertiary)
                             }
                             Spacer()
                             Button("Choose Folder…") {
                                 chooseSpritePackFolder()
                             }
-                            .controlSize(.small)
+                            .buttonStyle(TewSecondaryButtonStyle(compact: true))
                         }
                         .padding(12)
                     }
@@ -267,13 +310,14 @@ struct SettingsWindowView: View {
                     }
 
                     if let msg = spriteManager.lastImportMessage {
-                        Text(msg).font(.caption).foregroundStyle(TewTheme.textPrimary)
+                        Text(msg).font(.system(size: 11.5)).foregroundStyle(TewTheme.textPrimary)
                     }
                     if let err = spriteManager.lastImportError {
-                        Text(err).font(.caption).foregroundStyle(.red)
+                        Text(err).font(.system(size: 11.5)).foregroundStyle(.red.opacity(0.85))
                     }
                 }
-                .padding(6)
+                .padding(12)
+                }
             }
         }
         .padding(16)
@@ -283,18 +327,26 @@ struct SettingsWindowView: View {
 
     private var agentsTab: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                TewSwitch(isOn: $coordinator.preferences.agentTrackingEnabled, accessibilityLabelText: "Enable AI Agent Tracking")
-                Text("Enable AI Agent Tracking")
-                    .font(.headline)
-                Spacer()
-                Text("Official lifecycle hooks · Never reads prompts or code")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            TewTile {
+                HStack(spacing: 10) {
+                    TewIconChip(systemImage: "cpu", isActive: coordinator.preferences.agentTrackingEnabled, size: 32)
+                    Text("Enable AI Agent Tracking")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(TewTheme.textPrimary)
+                    Spacer()
+                    Text("Official lifecycle hooks · Never reads prompts or code")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(TewTheme.textTertiary)
+                    TewSwitch(isOn: $coordinator.preferences.agentTrackingEnabled, accessibilityLabelText: "Enable AI Agent Tracking")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
 
-            GroupBox("Supported Tools (Backup + Safe Non-Blocking Merge)") {
-                VStack(spacing: 10) {
+            TewSectionLabel("Supported Tools — backup + safe non-blocking merge")
+
+            TewTile {
+                VStack(spacing: 0) {
                     ForEach(AgentProvider.allCases) { provider in
                         let installed = coordinator.installedAgentHooks.contains(provider)
                         let configURL = HookConfigMerger.defaultConfigURL(for: provider)
@@ -303,17 +355,20 @@ struct SettingsWindowView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(provider.displayName)
-                                        .font(.callout.weight(.semibold))
+                                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(TewTheme.textPrimary)
                                     Text(installed ? "Installed" : "Not Installed")
-                                        .font(.caption2.bold())
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(installed ? TewTheme.creme.opacity(0.16) : Color.secondary.opacity(0.15)))
-                                        .foregroundStyle(installed ? .white : .secondary)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(installed ? TewTheme.accent.opacity(0.16) : TewTheme.creme.opacity(0.08)))
+                                        .foregroundStyle(installed ? TewTheme.accent : TewTheme.textTertiary)
                                 }
                                 Text(configURL.path)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(TewTheme.textTertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
                             Spacer()
                             TewSwitch(isOn: Binding(
@@ -330,25 +385,34 @@ struct SettingsWindowView: View {
                                 }
                             ), accessibilityLabelText: "\(provider.displayName) hooks")
                         }
+                        .padding(.vertical, 7)
+
+                        if provider != AgentProvider.allCases.last {
+                            Divider().overlay(TewTheme.creme.opacity(0.06))
+                        }
                     }
                 }
-                .padding(6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
             }
 
             if let change = pendingHookChange {
-                GroupBox(pendingIsRemoval ? "Confirm Hook Removal (\(change.provider.displayName))" : "Confirm Exact File Changes (\(change.provider.displayName))") {
+                TewSectionLabel(pendingIsRemoval ? "Confirm Hook Removal — \(change.provider.displayName)" : "Confirm Exact File Changes — \(change.provider.displayName)")
+
+                TewTile {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(change.summary)
-                            .font(.caption)
+                            .font(.system(size: 12))
+                            .foregroundStyle(TewTheme.textSecondary)
                         if change.existedBefore && !pendingIsRemoval {
                             Text("Backup will be saved to: \(TewStorage.hookBackupsDirectory().path)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(TewTheme.textTertiary)
                         }
 
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Before").font(.caption2.bold()).foregroundStyle(.secondary)
+                                TewSectionLabel("Before")
                                 ScrollView {
                                     Text(change.originalContent)
                                         .font(.system(size: 10, design: .monospaced))
@@ -356,10 +420,18 @@ struct SettingsWindowView: View {
                                 }
                                 .frame(height: 110)
                                 .padding(6)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                                .foregroundStyle(TewTheme.textSecondary)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color(red: 0.02, green: 0.02, blue: 0.02))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(TewTheme.creme.opacity(0.12), lineWidth: 1)
+                                        )
+                                )
                             }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("After").font(.caption2.bold()).foregroundStyle(.secondary)
+                                TewSectionLabel("After")
                                 ScrollView {
                                     Text(change.proposedContent)
                                         .font(.system(size: 10, design: .monospaced))
@@ -367,44 +439,54 @@ struct SettingsWindowView: View {
                                 }
                                 .frame(height: 110)
                                 .padding(6)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                                .foregroundStyle(TewTheme.textSecondary)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color(red: 0.02, green: 0.02, blue: 0.02))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(TewTheme.creme.opacity(0.12), lineWidth: 1)
+                                        )
+                                )
                             }
                         }
 
-                        HStack {
+                        HStack(spacing: 8) {
                             Button(pendingIsRemoval ? "Remove Hooks" : "Backup & Install") {
                                 applyPendingHookChange(change)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .buttonStyle(TewPrimaryButtonStyle(compact: true))
 
                             Button("Cancel") {
                                 pendingHookChange = nil
                                 pendingIsRemoval = false
                             }
-                            .controlSize(.small)
+                            .buttonStyle(TewSecondaryButtonStyle(compact: true))
                         }
                     }
-                    .padding(6)
+                    .padding(12)
                 }
             } else {
-                GroupBox("Preview Agent States") {
+                TewSectionLabel("Preview Agent States")
+
+                TewTile {
                     HStack(spacing: 8) {
                         Button("Working (Laptop)") { coordinator.simulateAgentState(.working) }
                         Button("Needs You (Wave + Dot)") { coordinator.simulateAgentState(.needsYou) }
                         Button("Done (Celebrate)") { coordinator.simulateAgentState(.done) }
                         Button("Idle") { coordinator.simulateAgentState(.idle) }
                     }
-                    .controlSize(.small)
-                    .padding(6)
+                    .buttonStyle(TewSecondaryButtonStyle(compact: true))
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
             if let msg = hookStatusMessage {
-                Text(msg).font(.caption).foregroundStyle(TewTheme.textPrimary)
+                Text(msg).font(.system(size: 11.5)).foregroundStyle(TewTheme.textPrimary)
             }
             if let err = hookErrorMessage {
-                Text(err).font(.caption).foregroundStyle(.red)
+                Text(err).font(.system(size: 11.5)).foregroundStyle(.red.opacity(0.85))
             }
             Spacer(minLength: 0)
         }

@@ -123,6 +123,85 @@ enum TewTheme {
     }
 }
 
+/// Small-caps section header used across the island and Settings windows.
+struct TewSectionLabel: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 9, weight: .bold))
+            .tracking(0.8)
+            .foregroundStyle(TewTheme.textTertiary)
+    }
+}
+
+/// Primary pill button (accent fill, black text) — mirrors the island's
+/// Share button. Use instead of system `.borderedProminent`.
+struct TewPrimaryButtonStyle: ButtonStyle {
+    var compact: Bool = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 12 : 13, weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.black.opacity(configuration.isPressed ? 0.7 : 1))
+            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.vertical, compact ? 5 : 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(TewTheme.accent.opacity(configuration.isPressed ? 0.8 : 1))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// Secondary pill button (raised tile fill, primary text) — mirrors the
+/// island's Settings… button. Use instead of system bordered buttons.
+struct TewSecondaryButtonStyle: ButtonStyle {
+    var compact: Bool = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 12 : 13, weight: .semibold, design: .rounded))
+            .foregroundStyle(TewTheme.textPrimary.opacity(configuration.isPressed ? 0.7 : 1))
+            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.vertical, compact ? 5 : 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(TewTheme.cardFillStrong)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(TewTheme.cardStroke, lineWidth: 1)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// Text field matching the island name field (plain, tile fill + hairline).
+struct TewTextFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .font(.system(size: 13, design: .rounded))
+            .foregroundStyle(TewTheme.textPrimary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(TewTheme.creme.opacity(0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(TewTheme.creme.opacity(0.14), lineWidth: 1)
+            )
+    }
+}
+
 /// Flat black backdrop. No gradients.
 struct TewBackground: View {
     var body: some View {

@@ -103,8 +103,8 @@ struct AnimationPreviewWindowView: View {
                         .padding(8)
 
                         Text("Click Tew to pet")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(TewTheme.textTertiary)
                             .padding(8)
                     }
                     .frame(width: 220, height: 150)
@@ -112,15 +112,13 @@ struct AnimationPreviewWindowView: View {
                     HStack(spacing: 8) {
                         StatePill(state: coordinator.uiPetState)
                         Text("\(coordinator.uiLiveKPM) KPM")
-                            .font(.caption.monospacedDigit().bold())
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(TewTheme.textSecondary)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("1:1 Menu Bar Readability")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                    TewSectionLabel("Menu Bar Readability — 1:1")
 
                     MenuBarSwatch(title: "Light Menu Bar", background: Color(white: 0.94), darkAppearance: false, coordinator: coordinator)
                     MenuBarSwatch(title: "Dark Menu Bar", background: Color(white: 0.14), darkAppearance: true, coordinator: coordinator)
@@ -135,32 +133,37 @@ struct AnimationPreviewWindowView: View {
                         Label(String(format: "%.2f%% CPU", coordinator.liveCPUPercent), systemImage: "cpu")
                         Label(String(format: "%.1f MB", coordinator.liveMemoryMB), systemImage: "memorychip")
                     }
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(TewTheme.textTertiary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // Typing Speed Slider & Live Mode
-            GroupBox("Typing Speed & State Feel") {
+            TewSectionLabel("Typing Speed & State Feel")
+
+            TewTile {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         TewSwitch(isOn: $coordinator.useManualSlider, accessibilityLabelText: "Drive with Slider")
                         Text("Drive with Slider")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(TewTheme.textPrimary)
 
                         Spacer()
 
                         Text(coordinator.useManualSlider
                              ? String(format: "%.0f KPM (%.1f keys/s)", coordinator.manualKPM, coordinator.manualKPM / 60.0)
                              : "Live Keyboard (\(inputMonitor.mode.rawValue))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(TewTheme.textTertiary)
+                            .lineLimit(1)
                     }
 
                     HStack {
                         Text("0")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(TewTheme.textTertiary)
                         Slider(value: $coordinator.manualKPM, in: 0...800) {
                             Text("Typing Speed")
                         }
@@ -170,8 +173,8 @@ struct AnimationPreviewWindowView: View {
                             }
                         }
                         Text("800 KPM")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(TewTheme.textTertiary)
                     }
 
                     HStack(spacing: 8) {
@@ -183,25 +186,45 @@ struct AnimationPreviewWindowView: View {
                         Button("Wake") { coordinator.wakeUp() }
                         Button("Sleep Now") { coordinator.sleepNow() }
                     }
-                    .controlSize(.small)
+                    .buttonStyle(TewSecondaryButtonStyle(compact: true))
                 }
-                .padding(6)
+                .padding(12)
             }
 
             // Secondary Motion Tuning & Sleep Timeout
-            GroupBox("Secondary Motion & Sleep Tuning") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Idle Sleep Timeout:")
-                            .font(.caption)
-                        Picker("", selection: $coordinator.sleepTimeoutSeconds) {
-                            Text("5 sec (Test)").tag(5.0 as TimeInterval)
-                            Text("30 sec").tag(30.0 as TimeInterval)
-                            Text("2 min (Default)").tag(120.0 as TimeInterval)
-                            Text("5 min").tag(300.0 as TimeInterval)
+            TewSectionLabel("Sleep & Secondary Motion")
+
+            TewTile {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Text("Idle Sleep Timeout")
+                            .font(.system(size: 12, design: .rounded))
+                            .foregroundStyle(TewTheme.textSecondary)
+
+                        HStack(spacing: 4) {
+                            ForEach([(5.0, "5 sec (Test)"), (30.0, "30 sec"), (120.0, "2 min (Default)"), (300.0, "5 min")], id: \.0) { seconds, label in
+                                let isSelected = coordinator.sleepTimeoutSeconds == seconds
+                                Button {
+                                    coordinator.sleepTimeoutSeconds = seconds
+                                } label: {
+                                    Text(label)
+                                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .rounded))
+                                        .foregroundStyle(isSelected ? TewTheme.textPrimary : TewTheme.textSecondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(isSelected ? TewTheme.cardFillStrong : Color.clear)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                        .strokeBorder(isSelected ? TewTheme.accent.opacity(0.55) : Color.clear, lineWidth: 1)
+                                                )
+                                        )
+                                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
                     }
 
                     HStack(spacing: 16) {
@@ -211,59 +234,75 @@ struct AnimationPreviewWindowView: View {
                         Button("Reset") {
                             coordinator.tuning = .default
                         }
-                        .controlSize(.small)
+                        .buttonStyle(TewSecondaryButtonStyle(compact: true))
                     }
                 }
-                .padding(6)
+                .padding(12)
             }
 
             // Accessibility, Power & Input Permission
             HStack(spacing: 12) {
-                GroupBox("Motion & Power") {
-                    HStack(spacing: 10) {
-                        HStack(spacing: 6) {
-                            TewSwitch(isOn: Binding(
-                                get: { coordinator.effectiveReduceMotion },
-                                set: { coordinator.overrideReduceMotion = $0 }
-                            ), accessibilityLabelText: "Reduce Motion")
-                            Text("Reduce Motion")
+                TewTile {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TewSectionLabel("Motion & Power")
+
+                        HStack(spacing: 14) {
+                            HStack(spacing: 6) {
+                                TewSwitch(isOn: Binding(
+                                    get: { coordinator.effectiveReduceMotion },
+                                    set: { coordinator.overrideReduceMotion = $0 }
+                                ), accessibilityLabelText: "Reduce Motion")
+                                Text("Reduce Motion")
+                                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(TewTheme.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            HStack(spacing: 6) {
+                                TewSwitch(isOn: Binding(
+                                    get: { coordinator.effectiveLowPowerMode },
+                                    set: { coordinator.overrideLowPowerMode = $0 }
+                                ), accessibilityLabelText: "Low Power")
+                                Text("Low Power")
+                                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(TewTheme.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            Button("Auto") {
+                                coordinator.overrideReduceMotion = nil
+                                coordinator.overrideLowPowerMode = nil
+                            }
+                            .buttonStyle(TewSecondaryButtonStyle(compact: true))
                         }
-                        HStack(spacing: 6) {
-                            TewSwitch(isOn: Binding(
-                                get: { coordinator.effectiveLowPowerMode },
-                                set: { coordinator.overrideLowPowerMode = $0 }
-                            ), accessibilityLabelText: "Low Power")
-                            Text("Low Power")
-                        }
-                        Button("Auto") {
-                            coordinator.overrideReduceMotion = nil
-                            coordinator.overrideLowPowerMode = nil
-                        }
-                        .controlSize(.mini)
                     }
-                    .font(.caption)
-                    .padding(4)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                GroupBox("Input Monitoring") {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(inputMonitor.hasPermission ? TewTheme.accent : TewTheme.creme.opacity(0.35))
-                            .frame(width: 8, height: 8)
-                        Text(inputMonitor.hasPermission ? "Granted" : "Counter Mode")
-                            .font(.caption.bold())
-                        if !inputMonitor.hasPermission {
-                            Button("Grant") { inputMonitor.requestInputMonitoring() }
-                                .controlSize(.mini)
-                            Button("Settings") { inputMonitor.openInputMonitoringSettings() }
-                                .controlSize(.mini)
-                            if inputMonitor.mode == .needsRelaunch {
-                                Button("Relaunch") { inputMonitor.relaunchApp() }
-                                    .controlSize(.mini)
+                TewTile {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TewSectionLabel("Input Monitoring")
+
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(inputMonitor.hasPermission ? TewTheme.accent : TewTheme.creme.opacity(0.35))
+                                .frame(width: 8, height: 8)
+                            Text(inputMonitor.hasPermission ? "Granted" : "Counter Mode")
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(TewTheme.textPrimary)
+                            if !inputMonitor.hasPermission {
+                                Button("Grant") { inputMonitor.requestInputMonitoring() }
+                                    .buttonStyle(TewPrimaryButtonStyle(compact: true))
+                                Button("Settings") { inputMonitor.openInputMonitoringSettings() }
+                                    .buttonStyle(TewSecondaryButtonStyle(compact: true))
+                                if inputMonitor.mode == .needsRelaunch {
+                                    Button("Relaunch") { inputMonitor.relaunchApp() }
+                                        .buttonStyle(TewSecondaryButtonStyle(compact: true))
+                                }
                             }
                         }
                     }
-                    .padding(4)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -276,21 +315,17 @@ struct AnimationPreviewWindowView: View {
 private struct StatePill: View {
     let state: PetState
 
-    var body: some View {
-        Text(state.displayName)
-            .font(.caption.bold())
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(pillColor.opacity(0.18)))
-            .foregroundStyle(pillColor)
+    private var isResting: Bool {
+        state == .sleeping || state == .idle
     }
 
-    private var pillColor: Color {
-        // Monochrome: active states are white, resting states grey.
-        switch state {
-        case .sleeping, .idle: .secondary
-        default: TewTheme.textPrimary
-        }
+    var body: some View {
+        Text(state.displayName)
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(isResting ? TewTheme.creme.opacity(0.08) : TewTheme.accent.opacity(0.16)))
+            .foregroundStyle(isResting ? TewTheme.textTertiary : TewTheme.accent)
     }
 }
 
@@ -314,8 +349,8 @@ private struct MenuBarSwatch<S: ShapeStyle>: View {
                 .frame(width: 36, height: 22)
             }
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12, design: .rounded))
+                .foregroundStyle(TewTheme.textSecondary)
             Spacer()
         }
     }
@@ -329,8 +364,8 @@ private struct TuningSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(label): \(String(format: "%.1f", value))")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(TewTheme.textTertiary)
             Slider(value: $value, in: range)
                 .controlSize(.small)
         }

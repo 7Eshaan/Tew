@@ -309,6 +309,10 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         win.appearance = NSAppearance(named: .darkAqua)
         win.title = "Tew — Settings & Customization"
+        // Full-bleed black like the island panels: no grey title bar strip;
+        // traffic lights float over the content (tab bar clears them).
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
         win.contentView = hosting
         win.isReleasedWhenClosed = false
         win.center()
