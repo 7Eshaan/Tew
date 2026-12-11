@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 import QuartzCore
+import SwiftUI
 import TewCore
 
 @MainActor
@@ -40,6 +41,30 @@ final class PetCoordinator: NSObject, ObservableObject {
     /// (not a plain delegate var) so SwiftUI invalidates reliably even while
     /// the display link is paused during pet sleep.
     @Published var islandExpanded: Bool = false
+    /// When true (and expanded), the island shows the inline settings page
+    /// instead of the stats panel — same window, same minimal style.
+    @Published var islandSettingsPresented: Bool = false
+
+    /// Custom UI accent (`#RRGGBB`); nil = default golden crème. Published
+    /// so every view observing the coordinator re-renders with the new
+    /// `TewTheme` palette; also pushed to the menu-bar count text.
+    @Published var accentColorHex: String? = nil {
+        didSet {
+            TewTheme.applyAccentHex(accentColorHex)
+            menuBar.setAccentColor(accentColorHex == nil ? nil : TewTheme.accentNSColor)
+            if preferences.accentColorHex != accentColorHex {
+                preferences.accentColorHex = accentColorHex
+            }
+        }
+    }
+
+    func setAccentColor(_ color: Color) {
+        accentColorHex = TewTheme.hexString(from: color)
+    }
+
+    func resetAccentColor() {
+        accentColorHex = nil
+    }
     @Published var useManualSlider: Bool = false {
         didSet {
             stateMachine.manualSliderKPM = useManualSlider ? manualKPM : nil
@@ -63,16 +88,31 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
     }
     @Published var tuning: MotionTuning = .default {
-        didSet { stateMachine.tuning = tuning }
+        didSet {
+            stateMachine.tuning = tuning
+            if preferences.motionTuning != tuning {
+                preferences.motionTuning = tuning
+            }
+        }
     }
 
     @Published var systemReduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     @Published var systemLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published var overrideReduceMotion: Bool? = nil {
-        didSet { applyMotionEnvironment() }
+        didSet {
+            if preferences.overrideReduceMotion != overrideReduceMotion {
+                preferences.overrideReduceMotion = overrideReduceMotion
+            }
+            applyMotionEnvironment()
+        }
     }
     @Published var overrideLowPowerMode: Bool? = nil {
-        didSet { applyMotionEnvironment() }
+        didSet {
+            if preferences.overrideLowPowerMode != overrideLowPowerMode {
+                preferences.overrideLowPowerMode = overrideLowPowerMode
+            }
+            applyMotionEnvironment()
+        }
     }
 
     @Published private(set) var liveCPUPercent: Double = 0.0
@@ -105,6 +145,8 @@ final class PetCoordinator: NSObject, ObservableObject {
     var onTogglePopoverRequested: (() -> Void)?
     var onOpenPreviewRequested: (() -> Void)?
     var onOpenSharePreviewRequested: (() -> Void)?
+    var onOpenIslandSettingsRequested: (() -> Void)?
+    var onOpenAgentsSettingsRequested: (() -> Void)?
 
     init(ephemeral: Bool = false) {
         self.isEphemeral = ephemeral
@@ -119,6 +161,8 @@ final class PetCoordinator: NSObject, ObservableObject {
 
         self.preferences = prefs
         self.sleepTimeoutSeconds = prefs.sleepTimeoutSeconds
+        self.tuning = prefs.motionTuning
+        self.accentColorHex = prefs.accentColorHex
         self.keystrokeCounter = counter
         self.agentTracker = aTracker
         self.stateMachine = sm
@@ -133,6 +177,19 @@ final class PetCoordinator: NSObject, ObservableObject {
         if !ephemeral && prefs.sleepTimeoutSeconds == 120.0 {
             // Re-save if loadPreferences repaired an earlier <5s smoke-test value.
             TewStorage.savePreferences(prefs)
+        }
+        // Apply restored accent explicitly (didSet may not fire for the
+        // init-time assignment above).
+        TewTheme.applyAccentHex(prefs.accentColorHex)
+        menuBar.setAccentColor(prefs.accentColorHex == nil ? nil : TewTheme.accentNSColor)
+
+        // Restore persisted motion overrides (didSet re-applies environment;
+        // equality guards there prevent redundant preference saves).
+        if prefs.overrideReduceMotion != nil {
+            overrideReduceMotion = prefs.overrideReduceMotion
+        }
+        if prefs.overrideLowPowerMode != nil {
+            overrideLowPowerMode = prefs.overrideLowPowerMode
         }
         refreshInstalledAgentHooks()
         syncPreferencesToSubsystems()
@@ -270,6 +327,9 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
         menuBar.onOpenPreview = { [weak self] in
             self?.onOpenPreviewRequested?()
+        }
+        menuBar.onOpenIslandSettings = { [weak self] in
+            self?.onOpenIslandSettingsRequested?()
         }
         menuBar.onPetGesture = { [weak self] in
             self?.triggerPetted()
@@ -433,7 +493,7 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     private func applyMotionEnvironment() {
         stateMachine.reduceMotion = effectiveReduceMotion
-        stateMachine.lowPowerMode = effectiveLowPowerMode
+        stateMachine.tuning = tuning
         updateFrameRateRange()
     }
 

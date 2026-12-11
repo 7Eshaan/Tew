@@ -144,9 +144,9 @@ struct AnimationPreviewWindowView: View {
             // Typing Speed Slider & Live Mode
             GroupBox("Typing Speed & State Feel") {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Toggle("Drive with Slider", isOn: $coordinator.useManualSlider)
-                            .toggleStyle(.switch)
+                    HStack(spacing: 8) {
+                        TewSwitch(isOn: $coordinator.useManualSlider, accessibilityLabelText: "Drive with Slider")
+                        Text("Drive with Slider")
 
                         Spacer()
 
@@ -221,14 +221,20 @@ struct AnimationPreviewWindowView: View {
             HStack(spacing: 12) {
                 GroupBox("Motion & Power") {
                     HStack(spacing: 10) {
-                        Toggle("Reduce Motion", isOn: Binding(
-                            get: { coordinator.effectiveReduceMotion },
-                            set: { coordinator.overrideReduceMotion = $0 }
-                        ))
-                        Toggle("Low Power", isOn: Binding(
-                            get: { coordinator.effectiveLowPowerMode },
-                            set: { coordinator.overrideLowPowerMode = $0 }
-                        ))
+                        HStack(spacing: 6) {
+                            TewSwitch(isOn: Binding(
+                                get: { coordinator.effectiveReduceMotion },
+                                set: { coordinator.overrideReduceMotion = $0 }
+                            ), accessibilityLabelText: "Reduce Motion")
+                            Text("Reduce Motion")
+                        }
+                        HStack(spacing: 6) {
+                            TewSwitch(isOn: Binding(
+                                get: { coordinator.effectiveLowPowerMode },
+                                set: { coordinator.overrideLowPowerMode = $0 }
+                            ), accessibilityLabelText: "Low Power")
+                            Text("Low Power")
+                        }
                         Button("Auto") {
                             coordinator.overrideReduceMotion = nil
                             coordinator.overrideLowPowerMode = nil

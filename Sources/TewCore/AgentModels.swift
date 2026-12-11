@@ -4,6 +4,8 @@ public enum AgentProvider: String, CaseIterable, Codable, Sendable, Identifiable
     case claudeCode = "claude"
     case codex = "codex"
     case cursor = "cursor"
+    case antigravity = "antigravity"
+    case opencode = "opencode"
 
     public var id: String { rawValue }
 
@@ -12,6 +14,8 @@ public enum AgentProvider: String, CaseIterable, Codable, Sendable, Identifiable
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
         case .cursor: "Cursor"
+        case .antigravity: "Antigravity"
+        case .opencode: "OpenCode"
         }
     }
 }
@@ -75,7 +79,10 @@ public struct AgentActivitySnapshot: Sendable, Equatable {
 }
 
 /// Tracks active AI coding agent sessions, elapsed times, and daily agent time.
+/// Thread-safe: all mutable state is protected by a single lock (like
+/// `KeystrokeCounter`), so packets may be handled from any thread.
 public final class AgentSessionTracker: @unchecked Sendable {
+    private let lock = NSLock()
     private var sessions: [String: ActiveAgentSession] = [:]
     private var accumulatedSecondsByDay: [String: TimeInterval] = [:]
     private var lastSweepTime: TimeInterval?
@@ -88,6 +95,8 @@ public final class AgentSessionTracker: @unchecked Sendable {
     }
 
     public func handle(_ packet: AgentHookPacket) {
+        lock.lock()
+        defer { lock.unlock() }
         advanceClock(to: packet.timestamp)
         let key = "\(packet.provider.rawValue):\(packet.sessionKey)"
 
@@ -117,6 +126,8 @@ public final class AgentSessionTracker: @unchecked Sendable {
 
     /// Removes dead/stale sessions whose process exited without firing a stop/end hook.
     public func pruneDeadSessions(isPIDAlive: (Int32) -> Bool, now: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
         advanceClock(to: now)
         sessions = sessions.filter { _, session in
             // Keep simulated sessions (pid <= 0) until timeout/clear; check real PIDs
@@ -128,13 +139,18 @@ public final class AgentSessionTracker: @unchecked Sendable {
     }
 
     public func clearAll(at now: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
         advanceClock(to: now)
         sessions.removeAll()
         doneHoldUntil = 0
     }
 
     public func snapshot(at now: TimeInterval) -> AgentActivitySnapshot {
+        lock.lock()
+        defer { lock.unlock() }
         advanceClock(to: now)
+        pruneDailySeconds(now: now)
         let sorted = sessions.values.sorted { $0.startedAt < $1.startedAt }
 
         let overall: AgentLifecycleState
@@ -157,9 +173,21 @@ public final class AgentSessionTracker: @unchecked Sendable {
     }
 
     public func exportDailySeconds() -> [String: TimeInterval] {
-        accumulatedSecondsByDay
+        lock.lock()
+        defer { lock.unlock() }
+        return accumulatedSecondsByDay
     }
 
+    /// Drops daily totals far in the past so the persisted dictionaries stay
+    /// bounded. Day keys are zero-padded `YYYY-MM-DD`, so lexicographic
+    /// comparison against the cutoff key is chronological. Caller holds lock.
+    private func pruneDailySeconds(now: TimeInterval) {
+        let cutoffDate = Date(timeIntervalSince1970: now).addingTimeInterval(-800 * 24 * 60 * 60)
+        let cutoffKey = KeystrokeCounter.dayKey(for: cutoffDate, calendar: calendar)
+        accumulatedSecondsByDay = accumulatedSecondsByDay.filter { $0.key >= cutoffKey }
+    }
+
+    /// Caller must hold `lock`.
     private func advanceClock(to now: TimeInterval) {
         defer { lastSweepTime = now }
         guard let prev = lastSweepTime, now > prev else { return }

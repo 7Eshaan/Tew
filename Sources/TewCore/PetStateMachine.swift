@@ -74,7 +74,9 @@ public final class PetStateMachine: @unchecked Sendable {
     public var sleepTimeoutSeconds: TimeInterval = 120.0
     public var tuning: MotionTuning = .default
     public var reduceMotion: Bool = false
-    public var lowPowerMode: Bool = false
+    // NOTE: low-power handling (display-link frame-rate range) lives in the
+    // coordinator, which owns the CADisplayLink; the state machine itself
+    // only needs reduceMotion.
 
     /// When non-nil, overrides the live keyboard rate (in KPM) for the Animation Preview Window slider.
     public var manualSliderKPM: Double? = nil

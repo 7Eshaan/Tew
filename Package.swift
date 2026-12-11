@@ -39,6 +39,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "TewSpike",
+            dependencies: ["TewCore"],
             path: "Sources/TewSpike",
             linkerSettings: [
                 .linkedFramework("AppKit"),

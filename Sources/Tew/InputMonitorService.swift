@@ -58,8 +58,12 @@ private final class CounterPoller: @unchecked Sendable {
         let intervalMs: Int
         let leewayNs: Int
         if sleeping {
-            intervalMs = 20
-            leewayNs = 5_000_000
+            // Pet asleep + no event tap: poll slowly just to notice the next
+            // keystroke and wake. 100 ms keeps wake latency imperceptible
+            // while dropping wakeups 5x vs the awake rate. (Tap mode
+            // stops this poller entirely — the tap itself wakes the pet.)
+            intervalMs = 100
+            leewayNs = 25_000_000
         } else {
             intervalMs = 16
             leewayNs = 4_000_000

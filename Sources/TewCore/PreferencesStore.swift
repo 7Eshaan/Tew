@@ -11,6 +11,15 @@ public struct TewPreferences: Codable, Sendable, Equatable {
     public var selectedCustomSpriteID: String? = nil
     public var hasCompletedOnboarding: Bool = false
 
+    // Motion & preview tuning (persisted so slider choices survive relaunch;
+    // nil overrides mean "follow the system setting").
+    public var motionTuning: MotionTuning = .default
+    public var overrideReduceMotion: Bool? = nil
+    public var overrideLowPowerMode: Bool? = nil
+
+    /// Custom UI accent as `#RRGGBB`; nil means the default golden crème.
+    public var accentColorHex: String? = nil
+
     public init(
         petName: String = "Tew",
         showKeystrokeCountInMenuBar: Bool = false,
@@ -18,7 +27,11 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         sleepTimeoutSeconds: TimeInterval = 120.0,
         selectedBuiltInSprite: BuiltInSpriteID = .cat,
         selectedCustomSpriteID: String? = nil,
-        hasCompletedOnboarding: Bool = false
+        hasCompletedOnboarding: Bool = false,
+        motionTuning: MotionTuning = .default,
+        overrideReduceMotion: Bool? = nil,
+        overrideLowPowerMode: Bool? = nil,
+        accentColorHex: String? = nil
     ) {
         self.petName = petName
         self.showKeystrokeCountInMenuBar = showKeystrokeCountInMenuBar
@@ -27,6 +40,10 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         self.selectedBuiltInSprite = selectedBuiltInSprite
         self.selectedCustomSpriteID = selectedCustomSpriteID
         self.hasCompletedOnboarding = hasCompletedOnboarding
+        self.motionTuning = motionTuning
+        self.overrideReduceMotion = overrideReduceMotion
+        self.overrideLowPowerMode = overrideLowPowerMode
+        self.accentColorHex = accentColorHex
     }
 
     public init(from decoder: Decoder) throws {
@@ -38,6 +55,10 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         selectedBuiltInSprite = try c.decodeIfPresent(BuiltInSpriteID.self, forKey: .selectedBuiltInSprite) ?? .cat
         selectedCustomSpriteID = try c.decodeIfPresent(String.self, forKey: .selectedCustomSpriteID)
         hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+        motionTuning = try c.decodeIfPresent(MotionTuning.self, forKey: .motionTuning) ?? .default
+        overrideReduceMotion = try c.decodeIfPresent(Bool.self, forKey: .overrideReduceMotion)
+        overrideLowPowerMode = try c.decodeIfPresent(Bool.self, forKey: .overrideLowPowerMode)
+        accentColorHex = try c.decodeIfPresent(String.self, forKey: .accentColorHex)
     }
 }
 

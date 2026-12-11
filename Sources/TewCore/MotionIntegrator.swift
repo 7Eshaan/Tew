@@ -1,7 +1,8 @@
 import Foundation
 
 /// Tunable physics parameters for secondary motion (squash & stretch, anticipation, tuft lag).
-public struct MotionTuning: Sendable, Equatable {
+/// Codable so the user's slider tuning persists in preferences.
+public struct MotionTuning: Sendable, Equatable, Codable {
     public var squashStrength: Double = 1.0      // 0.3 ... 1.8
     public var tuftStiffness: Double = 140.0     // spring stiffness
     public var tuftDamping: Double = 11.5        // damping ratio-ish

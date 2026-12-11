@@ -11,6 +11,7 @@ final class MenuBarPetController: NSResponder {
     var onLeftClick: (() -> Void)?
     var onPetGesture: (() -> Void)?
     var onOpenPreview: (() -> Void)?
+    var onOpenIslandSettings: (() -> Void)?
     var onSleepNow: (() -> Void)?
     var onQuit: (() -> Void)?
 
@@ -28,6 +29,8 @@ final class MenuBarPetController: NSResponder {
     }()
     private var showKeystrokeCount: Bool = false
     private var lastKeystrokeText: String = "0"
+    /// User's custom UI accent (nil = default crème styling).
+    private var customAccentColor: NSColor?
 
     private var trackingArea: NSTrackingArea?
     private var hoverStrokeCount: Int = 0
@@ -202,6 +205,7 @@ final class MenuBarPetController: NSResponder {
 
     private func showContextMenu(from button: NSStatusBarButton) {
         let menu = NSMenu()
+        menu.addItem(withTitle: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: "")
         menu.addItem(withTitle: "Animation Preview & Tuning...", action: #selector(menuOpenPreview), keyEquivalent: "")
         menu.addItem(withTitle: "Pet Tew", action: #selector(menuPet), keyEquivalent: "")
         menu.addItem(withTitle: "Sleep Now", action: #selector(menuSleep), keyEquivalent: "")
@@ -215,18 +219,38 @@ final class MenuBarPetController: NSResponder {
         statusItem.menu = nil
     }
 
+    @objc private func menuOpenSettings() { onOpenIslandSettings?() }
     @objc private func menuOpenPreview() { onOpenPreview?() }
     @objc private func menuPet() { onPetGesture?() }
     @objc private func menuSleep() { onSleepNow?() }
     @objc private func menuQuit() { onQuit?() }
 
+    /// Applies the user's custom accent to the menu-bar count text
+    /// (nil restores the default crème/brown styling).
+    func setAccentColor(_ color: NSColor?) {
+        customAccentColor = color
+        if let appearance = statusItem.button?.effectiveAppearance {
+            updateKeystrokeTextColor(for: appearance)
+        }
+    }
+
     private func updateKeystrokeTextColor(for appearance: NSAppearance) {
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let foreground: NSColor
+        if let accent = customAccentColor {
+            // Dark menu bars take the accent as-is; light ones get a
+            // darkened version so it stays legible.
+            foreground = isDark
+                ? accent.withAlphaComponent(0.95)
+                : (accent.blended(withFraction: 0.45, of: .black)?.withAlphaComponent(0.9) ?? accent)
+        } else {
+            foreground = isDark
+                ? NSColor(srgbRed: 1.0, green: 0.94, blue: 0.82, alpha: 0.95)
+                : NSColor(srgbRed: 0.24, green: 0.16, blue: 0.12, alpha: 0.9)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        keystrokeTextLayer.foregroundColor = isDark
-            ? NSColor(srgbRed: 1.0, green: 0.94, blue: 0.82, alpha: 0.95).cgColor
-            : NSColor(srgbRed: 0.24, green: 0.16, blue: 0.12, alpha: 0.9).cgColor
+        keystrokeTextLayer.foregroundColor = foreground.cgColor
         CATransaction.commit()
     }
 }

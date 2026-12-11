@@ -1,13 +1,10 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import TewCore
 
-enum KeyCategory: String, Sendable {
-    case leftHand = "left"
-    case rightHand = "right"
-    case delete = "delete"
-    case shortcut = "shortcut"
-}
+// KeyCategory now comes from TewCore (single source of truth for the
+// privacy-preserving classification; the spike previously duplicated it).
 
 enum InputPermissionState: String, Sendable {
     case notDetermined = "Not Granted (Prompt Available or Unasked)"
@@ -290,20 +287,10 @@ final class InputProbeController: ObservableObject {
 
     // Reduce key event to (timestamp, category) and discard keycode/characters immediately.
     private nonisolated static func categorize(keyCode: Int64, flags: CGEventFlags) -> KeyCategory {
-        // Delete / Forward Delete
-        if keyCode == 51 || keyCode == 117 {
-            return .delete
-        }
-        // Command / Control shortcuts
-        if flags.contains(.maskCommand) || flags.contains(.maskControl) {
-            return .shortcut
-        }
-        // Standard US-ANSI left-hand hardware key codes
-        let leftHandKeyCodes: Set<Int64> = [
-            0, 1, 2, 3, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 17,
-            18, 19, 20, 21, 23, 48, 50, 53, 57
-        ]
-        return leftHandKeyCodes.contains(keyCode) ? .leftHand : .rightHand
+        KeyCategory.classify(
+            keyCode: keyCode,
+            hasCommandOrControl: flags.contains(.maskCommand) || flags.contains(.maskControl)
+        )
     }
 
     private nonisolated static let eventTapCallback: CGEventTapCallBack = { _, type, event, userInfo in

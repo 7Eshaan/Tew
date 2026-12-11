@@ -178,6 +178,65 @@ struct KeystrokeCounterTests {
         #expect(decoded == prefs)
     }
 
+    @Test("Preferences round-trip persisted tuning and motion overrides")
+    func preferencesTuningRoundTrip() throws {
+        let tuning = MotionTuning(squashStrength: 1.4, tuftStiffness: 200, tuftDamping: 9.0, anticipationStrength: 0.7)
+        let prefs = TewPreferences(
+            petName: "Sprout",
+            motionTuning: tuning,
+            overrideReduceMotion: true,
+            overrideLowPowerMode: nil
+        )
+        let data = try JSONEncoder().encode(prefs)
+        let decoded = try JSONDecoder().decode(TewPreferences.self, from: data)
+        #expect(decoded == prefs)
+        #expect(decoded.motionTuning == tuning)
+        #expect(decoded.overrideReduceMotion == true)
+        #expect(decoded.overrideLowPowerMode == nil)
+
+        // Legacy payloads without the new keys still decode with defaults.
+        let legacy = #"{"petName":"Old","hasCompletedOnboarding":true}"#
+        let legacyDecoded = try JSONDecoder().decode(TewPreferences.self, from: Data(legacy.utf8))
+        #expect(legacyDecoded.petName == "Old")
+        #expect(legacyDecoded.motionTuning == .default)
+        #expect(legacyDecoded.overrideReduceMotion == nil)
+    }
+
+    @Test("Preferences round-trip custom accent hex, legacy payload defaults to nil")
+    func preferencesAccentRoundTrip() throws {
+        let custom = TewPreferences(accentColorHex: "#FF8FA3")
+        let data = try JSONEncoder().encode(custom)
+        let decoded = try JSONDecoder().decode(TewPreferences.self, from: data)
+        #expect(decoded == custom)
+        #expect(decoded.accentColorHex == "#FF8FA3")
+
+        let plain = TewPreferences()
+        let plainData = try JSONEncoder().encode(plain)
+        let plainDecoded = try JSONDecoder().decode(TewPreferences.self, from: plainData)
+        #expect(plainDecoded.accentColorHex == nil)
+    }
+
+    @Test("Snapshot prunes daily counts older than 800 days but preserves the all-time total")
+    func dailyPruningKeepsTotal() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let recentDay = cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 9))!
+        let oldDay = cal.date(byAdding: .day, value: -900, to: recentDay)!
+        let persisted = PersistedKeystrokeStats(
+            totalKeystrokes: 100,
+            dailyKeystrokes: [
+                KeystrokeCounter.dayKey(for: oldDay, calendar: cal): 40,
+                KeystrokeCounter.dayKey(for: recentDay, calendar: cal): 60,
+            ]
+        )
+        let counter = KeystrokeCounter(persisted: persisted, calendar: cal)
+        _ = counter.snapshot(at: recentDay.timeIntervalSince1970)
+        let exported = counter.exportPersisted()
+        #expect(exported.totalKeystrokes == 100)
+        #expect(exported.dailyKeystrokes[KeystrokeCounter.dayKey(for: oldDay, calendar: cal)] == nil)
+        #expect(exported.dailyKeystrokes[KeystrokeCounter.dayKey(for: recentDay, calendar: cal)] == 60)
+    }
+
     @Test("Empty state reports zeroed snapshot")
     func emptyState() {
         let counter = KeystrokeCounter()

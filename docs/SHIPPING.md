@@ -32,6 +32,7 @@ This builds universal (`arm64` + `x86_64`) ad-hoc signed `build/Tew.app`, create
 ### 4. Free Sparkle / Appcast Updates
 - Sparkle's EdDSA update signing (`generate_keys` + `sign_update`) is **100% free** and uses no Apple account.
 - Update [appcast.xml](../appcast.xml) with the new version and push to `main`.
+- **Status:** this is *not yet done* — no EdDSA keypair has been generated, so `appcast.xml` entries are unsigned and the built app intentionally carries no `SUPublicEDKey`. Until the maintainer runs `generate_keys`/`sign_update`, updates are manual: `UpdateChecker` reads the same appcast and offers the DMG download URL. Do not ship a placeholder signature/key.
 
 ### Trade-offs to Know About $0 Ad-Hoc Signing
 1. **Input Monitoring across updates:** With ad-hoc signing (`codesign --sign -`), macOS identifies the app by its binary hash. Tew's **permission-free mode** works seamlessly across updates with zero prompts; if a user enabled optional **Input Monitoring** for precise keystroke counting/paws, macOS will ask them to re-toggle it after an update.

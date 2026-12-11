@@ -135,13 +135,16 @@ struct ShareDayWindowView: View {
         panel.nameFieldStringValue = "Tew-\(coordinator.preferences.petName).gif"
         if panel.runModal() == .OK, let url = panel.url {
             isExporting = true
-            do {
-                try PetSnapshotRenderer.exportTypingGIF(selection: coordinator.activeSpriteSelection, to: url)
-                statusMessage = "Exported looping GIF to \(url.lastPathComponent)."
-            } catch {
-                errorMessage = error.localizedDescription
+            let selection = coordinator.activeSpriteSelection
+            Task {
+                do {
+                    try await PetSnapshotRenderer.exportTypingGIF(selection: selection, to: url)
+                    statusMessage = "Exported looping GIF to \(url.lastPathComponent)."
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+                isExporting = false
             }
-            isExporting = false
         }
     }
 

@@ -120,7 +120,7 @@ struct OnboardingWindowView: View {
                 )
                 PermissionTierRow(
                     icon: "sparkles",
-                    color: .blue,
+                    color: TewTheme.accent,
                     title: "Optional: Input Monitoring",
                     detail: "Unlocks left/right paw animation and precise keystroke counting (all-time total, live KPM, best burst & streaks). Tew reduces each key to a timestamp + hand side, then discards it — only aggregate counts are ever stored."
                 )
@@ -135,11 +135,14 @@ struct OnboardingWindowView: View {
                     )
             )
 
-            Toggle("Launch Tew automatically at login", isOn: Binding(
-                get: { loginService.isEnabled },
-                set: { loginService.setEnabled($0) }
-            ))
-            .font(.callout)
+            HStack(spacing: 8) {
+                TewSwitch(isOn: Binding(
+                    get: { loginService.isEnabled },
+                    set: { loginService.setEnabled($0) }
+                ), accessibilityLabelText: "Launch Tew automatically at login")
+                Text("Launch Tew automatically at login")
+                    .font(.callout)
+            }
 
             if inputMonitor.hasPermission {
                 Label("Input Monitoring is enabled!", systemImage: "checkmark.circle.fill")

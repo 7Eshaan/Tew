@@ -5,6 +5,9 @@
     <link>https://raw.githubusercontent.com/7Eshaan/Tew/main/appcast.xml</link>
     <description>Updates for Tew for macOS</description>
     <language>en</language>
+    <!-- edSignature/length are placeholders until the maintainer generates a
+         Sparkle EdDSA keypair and signs the release (see docs/SHIPPING.md).
+         Tew's built-in checker only reads version + enclosure URL for now. -->
     <item>
       <title>Version 0.1.0</title>
       <pubDate>Thu, 10 Dec 2026 12:00:00 +0000</pubDate>

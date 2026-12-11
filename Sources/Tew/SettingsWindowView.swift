@@ -19,6 +19,24 @@ struct SettingsWindowView: View {
     @ObservedObject var updateChecker: UpdateChecker
     var onShowOnboarding: () -> Void
 
+    init(
+        coordinator: PetCoordinator,
+        inputMonitor: InputMonitorService,
+        spriteManager: SpritePackManager,
+        loginService: LaunchAtLoginService,
+        updateChecker: UpdateChecker,
+        onShowOnboarding: @escaping () -> Void,
+        initialTab: SettingsTab = .customization
+    ) {
+        self.coordinator = coordinator
+        self.inputMonitor = inputMonitor
+        self.spriteManager = spriteManager
+        self.loginService = loginService
+        self.updateChecker = updateChecker
+        self.onShowOnboarding = onShowOnboarding
+        _selectedTab = State(initialValue: initialTab)
+    }
+
     @State private var selectedTab: SettingsTab = .customization
     @State private var isDropTargeted: Bool = false
     @State private var pendingHookChange: HookConfigFileChange?
@@ -54,11 +72,13 @@ struct SettingsWindowView: View {
             Divider()
 
             HStack(spacing: 12) {
-                Toggle("Launch at login", isOn: Binding(
-                    get: { loginService.isEnabled },
-                    set: { loginService.setEnabled($0) }
-                ))
-                .controlSize(.small)
+                HStack(spacing: 6) {
+                    TewSwitch(isOn: Binding(
+                        get: { loginService.isEnabled },
+                        set: { loginService.setEnabled($0) }
+                    ), accessibilityLabelText: "Launch at login")
+                    Text("Launch at login")
+                }
 
                 if loginService.requiresApproval {
                     Button("Approve in Settings") {
@@ -263,9 +283,9 @@ struct SettingsWindowView: View {
 
     private var agentsTab: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Toggle("Enable AI Agent Tracking", isOn: $coordinator.preferences.agentTrackingEnabled)
-                    .toggleStyle(.switch)
+            HStack(spacing: 8) {
+                TewSwitch(isOn: $coordinator.preferences.agentTrackingEnabled, accessibilityLabelText: "Enable AI Agent Tracking")
+                Text("Enable AI Agent Tracking")
                     .font(.headline)
                 Spacer()
                 Text("Official lifecycle hooks · Never reads prompts or code")
@@ -296,28 +316,19 @@ struct SettingsWindowView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Toggle("", isOn: Binding(
+                            TewSwitch(isOn: Binding(
                                 get: { installed },
                                 set: { wantInstall in
                                     if wantInstall {
                                         prepareHookChange(for: provider, remove: false)
                                     } else {
-                                        // Remove cleanly when toggled off (with backup)
-                                        do {
-                                            let removal = try HookConfigMerger.previewRemove(for: provider)
-                                            let backup = try HookConfigMerger.applyChange(removal, backupDirectory: TewStorage.hookBackupsDirectory())
-                                            pendingHookChange = nil
-                                            coordinator.refreshInstalledAgentHooks()
-                                            hookStatusMessage = "Removed Tew hooks from \(removal.targetURL.lastPathComponent)" + (backup.map { " (backup: \($0.lastPathComponent))" } ?? "")
-                                        } catch {
-                                            hookErrorMessage = error.localizedDescription
-                                        }
+                                        // Same exact-diff confirmation as install:
+                                        // removal is only applied (with backup) from
+                                        // the "Remove Hooks" button in the preview below.
+                                        prepareHookChange(for: provider, remove: true)
                                     }
                                 }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                            ), accessibilityLabelText: "\(provider.displayName) hooks")
                         }
                     }
                 }
@@ -369,6 +380,7 @@ struct SettingsWindowView: View {
 
                             Button("Cancel") {
                                 pendingHookChange = nil
+                                pendingIsRemoval = false
                             }
                             .controlSize(.small)
                         }
@@ -418,17 +430,20 @@ struct SettingsWindowView: View {
 
     private func applyPendingHookChange(_ change: HookConfigFileChange) {
         hookErrorMessage = nil
+        let wasRemoval = pendingIsRemoval
         do {
             let backup = try HookConfigMerger.applyChange(change, backupDirectory: TewStorage.hookBackupsDirectory())
             pendingHookChange = nil
+            pendingIsRemoval = false
             coordinator.refreshInstalledAgentHooks()
-            if !pendingIsRemoval && !coordinator.preferences.agentTrackingEnabled {
+            if !wasRemoval && !coordinator.preferences.agentTrackingEnabled {
                 coordinator.preferences.agentTrackingEnabled = true
             }
+            let verb = wasRemoval ? "Removed Tew hooks from" : "Updated"
             if let backup {
-                hookStatusMessage = "Updated \(change.targetURL.lastPathComponent) (backup: \(backup.lastPathComponent))."
+                hookStatusMessage = "\(verb) \(change.targetURL.lastPathComponent) (backup: \(backup.lastPathComponent))."
             } else {
-                hookStatusMessage = "Updated \(change.targetURL.lastPathComponent)."
+                hookStatusMessage = "\(verb) \(change.targetURL.lastPathComponent)."
             }
         } catch {
             hookErrorMessage = error.localizedDescription

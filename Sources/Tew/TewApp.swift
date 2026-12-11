@@ -7,7 +7,8 @@ import SwiftUI
 final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var coordinator: PetCoordinator!
     private var islandWindow: NSWindow?
-    private var islandContentHeight: CGFloat = 92
+    // Collapsed island reports 48pt content + 20pt bottom padding = 68.
+    private var islandContentHeight: CGFloat = 68
     private var islandClickMonitor: Any?
     private var islandGlobalClickMonitor: Any?
     private var previewWindow: NSWindow?
@@ -37,6 +38,18 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         coordinator.onOpenSharePreviewRequested = { [weak self] in
             self?.showShareWindow()
+        }
+        coordinator.onOpenIslandSettingsRequested = { [weak self] in
+            guard let self else { return }
+            // Same island window/style, expanded into its settings page.
+            // (showPopover resets these flags, so set them after showing.)
+            self.showPopover()
+            self.coordinator.islandSettingsPresented = true
+            self.coordinator.islandExpanded = true
+        }
+        coordinator.onOpenAgentsSettingsRequested = { [weak self] in
+            self?.closePopover()
+            self?.showPreviewWindow(initialTab: .agents)
         }
 
         screenObserver = NotificationCenter.default.addObserver(
@@ -78,8 +91,11 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let gifOutPath = args.first(where: { $0.hasPrefix("--export-demo-gif=") })?
             .replacingOccurrences(of: "--export-demo-gif=", with: "") {
             let url = URL(fileURLWithPath: gifOutPath)
-            try? PetSnapshotRenderer.exportTypingGIF(selection: coordinator.activeSpriteSelection, to: url)
-            NSApp.terminate(nil)
+            let selection = coordinator.activeSpriteSelection
+            Task {
+                try? await PetSnapshotRenderer.exportTypingGIF(selection: selection, to: url)
+                NSApp.terminate(nil)
+            }
             return
         }
 
@@ -128,12 +144,17 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let view = PopoverView(
                 coordinator: coordinator,
                 inputMonitor: coordinator.inputMonitor,
+                loginService: coordinator.loginService,
                 isExpanded: expandedBinding,
                 onContentHeightChanged: { [weak self] height in
                     self?.updateIslandContentHeight(height)
                 },
                 onShareDay: { [weak self] in
                     self?.showShareWindow()
+                },
+                onOpenAgentSettings: { [weak self] in
+                    self?.closePopover()
+                    self?.showPreviewWindow(initialTab: .agents)
                 },
                 onOpenSettings: { [weak self] in
                     self?.closePopover()
@@ -168,7 +189,8 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         coordinator.islandExpanded = false
-        islandContentHeight = 92
+        coordinator.islandSettingsPresented = false
+        islandContentHeight = 68
         positionIslandWindow()
         coordinator.isPopoverOpen = true
         NSApp.activate(ignoringOtherApps: true)
@@ -179,8 +201,9 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func closePopover() {
         removeIslandClickMonitor()
         islandWindow?.orderOut(nil)
-        islandContentHeight = 92
+        islandContentHeight = 68
         coordinator.islandExpanded = false
+        coordinator.islandSettingsPresented = false
         coordinator.isPopoverOpen = false
     }
 
@@ -256,13 +279,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: - Windows
 
-    func showPreviewWindow() {
-        if let win = previewWindow {
-            win.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
+    func showPreviewWindow(initialTab: SettingsTab = .customization) {
         let view = SettingsWindowView(
             coordinator: coordinator,
             inputMonitor: coordinator.inputMonitor,
@@ -271,9 +288,19 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateChecker: coordinator.updateChecker,
             onShowOnboarding: { [weak self] in
                 self?.showOnboardingWindow()
-            }
+            },
+            initialTab: initialTab
         )
         let hosting = NSHostingView(rootView: view)
+
+        // Recreate content on every show (like Share/Onboarding) so the
+        // initial tab is honoured even if the window already exists.
+        if let win = previewWindow {
+            win.contentView = hosting
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 680, height: 590),
             styleMask: [.titled, .closable, .miniaturizable],
@@ -360,6 +387,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showHiddenMenuBarWindow(reason: String) {
         let view = HiddenMenuBarWindowView(
+            coordinator: coordinator,
             reason: reason,
             onOpenSettings: { [weak self] in
                 self?.hiddenMenuBarWindow?.close()

@@ -1,33 +1,20 @@
 import AppKit
 import Foundation
-#if canImport(Sparkle)
-import Sparkle
-#endif
 
-/// Handles Sparkle 2 updates when linked, or lightweight Appcast XML update checks
-/// (`SUFeedURL` in Info.plist) as Tew's sole optional network interaction.
+/// Checks the Sparkle-format appcast (`SUFeedURL` in Info.plist) for a newer
+/// build and offers its enclosure URL for download. This manual check is
+/// Tew's sole network interaction. (There is deliberately no Sparkle
+/// dependency: the free distribution ships ad-hoc signed, so the maintainer
+/// would first need to generate an EdDSA keypair and sign each release
+/// before a real Sparkle updater — with a non-placeholder `SUPublicEDKey`
+/// and a signed `appcast.xml` — could be linked in.)
 @MainActor
 final class UpdateChecker: NSObject, ObservableObject {
     @Published private(set) var statusMessage: String = "Up to date"
     @Published private(set) var isChecking: Bool = false
     @Published private(set) var availableDownloadURL: URL?
 
-    #if canImport(Sparkle)
-    private var sparkleController: SPUStandardUpdaterController?
-    #endif
-
-    override init() {
-        super.init()
-        #if canImport(Sparkle)
-        sparkleController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
-        #endif
-    }
-
     func checkForUpdates() {
-        #if canImport(Sparkle)
-        sparkleController?.checkForUpdates(nil)
-        return
-        #else
         guard !isChecking else { return }
         guard let feedString = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
               let feedURL = URL(string: feedString) else {
@@ -65,7 +52,6 @@ final class UpdateChecker: NSObject, ObservableObject {
                 statusMessage = "Update check failed: \(error.localizedDescription)"
             }
         }
-        #endif
     }
 
     func openDownloadPage() {
@@ -99,21 +85,32 @@ private final class AppcastXMLParser: NSObject, XMLParserDelegate {
         return entries.max(by: { $0.buildVersion < $1.buildVersion })
     }
 
+    /// "sparkle:version" -> "version" (element/attribute names may arrive
+    /// with or without their namespace prefix depending on parser settings).
+    private func localName(_ name: String) -> String {
+        name.split(separator: ":").last.map(String.init) ?? name
+    }
+
+    private func attribute(_ name: String, in dict: [String: String]) -> String? {
+        dict[name] ?? dict.first { key, _ in localName(key) == name }?.value
+    }
+
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-        currentElement = elementName
-        if elementName == "item" {
+        let local = localName(elementName)
+        currentElement = local
+        if local == "item" {
             insideItem = true
             currentShortVersion = ""
             currentBuild = 0
             currentEnclosure = nil
-        } else if insideItem && elementName == "enclosure" {
-            if let urlStr = attributeDict["url"] {
+        } else if insideItem && local == "enclosure" {
+            if let urlStr = attribute("url", in: attributeDict) {
                 currentEnclosure = URL(string: urlStr)
             }
-            if let ver = attributeDict["sparkle:version"], let b = Int(ver) {
+            if let ver = attribute("version", in: attributeDict), let b = Int(ver) {
                 currentBuild = b
             }
-            if let sv = attributeDict["sparkle:shortVersionString"] {
+            if let sv = attribute("shortVersionString", in: attributeDict) {
                 currentShortVersion = sv
             }
         }
@@ -123,15 +120,15 @@ private final class AppcastXMLParser: NSObject, XMLParserDelegate {
         guard insideItem else { return }
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if currentElement == "sparkle:version", let b = Int(trimmed) {
+        if currentElement == "version", let b = Int(trimmed) {
             currentBuild = b
-        } else if currentElement == "sparkle:shortVersionString" {
+        } else if currentElement == "shortVersionString" {
             currentShortVersion += trimmed
         }
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        if elementName == "item" && insideItem {
+        if localName(elementName) == "item" && insideItem {
             entries.append(AppcastEntry(shortVersion: currentShortVersion, buildVersion: currentBuild, enclosureURL: currentEnclosure))
             insideItem = false
         }

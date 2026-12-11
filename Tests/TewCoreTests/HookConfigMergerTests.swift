@@ -149,4 +149,109 @@ struct HookConfigMergerTests {
         #expect(snap3.activeSessions.isEmpty)
         #expect(snap3.overallState == .idle)
     }
+
+    @Test("Antigravity merge adds the tew group, preserves others, removes cleanly")
+    func antigravityMergeAndRemove() throws {
+        let original = """
+        {
+          "my-linter": {
+            "PostToolUse": [
+              {
+                "matcher": "run_command",
+                "hooks": [{ "type": "command", "command": "./scripts/lint.sh" }]
+              }
+            ]
+          }
+        }
+        """
+
+        let merged = try HookConfigMerger.mergeJSON(
+            original: original,
+            provider: .antigravity,
+            hookExecutablePath: "/tmp/tew-hook"
+        )
+        #expect(merged.contains("my-linter"))
+        #expect(merged.contains("./scripts/lint.sh"))
+        #expect(merged.contains("\"tew\""))
+        #expect(merged.contains("PreInvocation"))
+        #expect(merged.contains("PreToolUse"))
+        #expect(merged.contains("\"Stop\""))
+        #expect(merged.contains("antigravity working"))
+        #expect(merged.contains("antigravity done"))
+        #expect(merged.contains("decision"))
+        #expect(merged.contains(HookConfigMerger.hookMarker))
+
+        // Re-merging replaces the tew group instead of duplicating it.
+        let mergedTwice = try HookConfigMerger.mergeJSON(
+            original: merged,
+            provider: .antigravity,
+            hookExecutablePath: "/tmp/tew-hook"
+        )
+        #expect(mergedTwice == merged)
+
+        let removed = try HookConfigMerger.removeTewHooksFromJSON(original: merged, provider: .antigravity)
+        #expect(removed.contains("my-linter"))
+        #expect(removed.contains("./scripts/lint.sh"))
+        #expect(!removed.contains(HookConfigMerger.hookMarker))
+        #expect(!removed.contains("\"tew\""))
+    }
+
+    @Test("OpenCode plugin file installs, is detected, and removal deletes it with backup")
+    func opencodePluginLifecycle() throws {
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("TewOpenCodeTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        // Plugin lives in a plugins/ subdirectory that does not exist yet.
+        let target = tempRoot.appendingPathComponent("plugins/tew.js")
+        let backupDir = tempRoot.appendingPathComponent("Backups")
+
+        let install = try HookConfigMerger.previewInstall(
+            for: .opencode,
+            hookExecutablePath: "/tmp/tew-hook",
+            configURL: target
+        )
+        #expect(install.existedBefore == false)
+        #expect(install.deletesFileOnApply == false)
+        #expect(install.proposedContent.contains(HookConfigMerger.hookMarker))
+        #expect(install.proposedContent.contains("opencode"))
+        #expect(install.proposedContent.contains("session.status"))
+        #expect(install.proposedContent.contains("session.idle"))
+        #expect(install.proposedContent.contains("permission.asked"))
+        #expect(install.proposedContent.contains("needsYou"))
+        #expect(install.proposedContent.contains("export"))
+
+        _ = try HookConfigMerger.applyChange(install, backupDirectory: backupDir)
+        #expect(FileManager.default.fileExists(atPath: target.path))
+        #expect(HookConfigMerger.isInstalled(for: .opencode, configURL: target))
+
+        let removal = try HookConfigMerger.previewRemove(for: .opencode, configURL: target)
+        #expect(removal.deletesFileOnApply == true)
+        let backup = try HookConfigMerger.applyChange(removal, backupDirectory: backupDir)
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+        #expect(backup != nil)
+        #expect(FileManager.default.fileExists(atPath: backup!.path))
+        #expect(!HookConfigMerger.isInstalled(for: .opencode, configURL: target))
+    }
+
+    @Test("AgentSessionTracker is safe under concurrent packet handling")
+    func agentTrackerConcurrentHandling() {
+        let tracker = AgentSessionTracker()
+        let t0: TimeInterval = 1_700_000_000.0
+        let count = 200
+        DispatchQueue.concurrentPerform(iterations: count) { i in
+            tracker.handle(AgentHookPacket(
+                provider: .claudeCode,
+                state: .working,
+                sessionKey: "s\(i)",
+                pid: Int32(1000 + i),
+                timestamp: t0 + Double(i % 10)
+            ))
+            _ = tracker.snapshot(at: t0 + 20)
+        }
+        let snap = tracker.snapshot(at: t0 + 20)
+        #expect(snap.activeSessions.count == count)
+        #expect(snap.overallState == .working)
+    }
 }

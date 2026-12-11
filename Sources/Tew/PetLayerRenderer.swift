@@ -548,57 +548,15 @@ final class PetLayerRenderer {
         tuftLayer.anchorPoint = CGPoint(x: 0.45, y: 0.05)
         tuftLayer.position = CGPoint(x: cx, y: by + bodyH - 0.8 * unit)
 
-        // Forehead tuft per animal (the spring-lag piece)
-        tuftLayer.lineJoin = .round
-        switch shape {
-        case .cat:
-            // Three little rounded spikes between the ears
-            let spikes = CGMutablePath()
-            spikes.move(to: CGPoint(x: tuftW * 0.18, y: 0))
-            spikes.addLine(to: CGPoint(x: tuftW * 0.28, y: tuftH * 0.72))
-            spikes.addLine(to: CGPoint(x: tuftW * 0.44, y: 0))
-            spikes.addLine(to: CGPoint(x: tuftW * 0.54, y: tuftH * 0.92))
-            spikes.addLine(to: CGPoint(x: tuftW * 0.64, y: 0))
-            spikes.addLine(to: CGPoint(x: tuftW * 0.74, y: tuftH * 0.66))
-            spikes.addLine(to: CGPoint(x: tuftW * 0.84, y: 0))
-            spikes.closeSubpath()
-            tuftLayer.path = spikes
-            tuftVeinLayer.isHidden = true
-
-        case .dog:
-            // Little curl of fur on top of the head
-            let curl = CGMutablePath()
-            curl.move(to: CGPoint(x: tuftW * 0.38, y: 0))
-            curl.addCurve(
-                to: CGPoint(x: tuftW * 0.72, y: tuftH * 0.58),
-                control1: CGPoint(x: tuftW * 0.34, y: tuftH * 0.78),
-                control2: CGPoint(x: tuftW * 0.88, y: tuftH * 0.86)
-            )
-            curl.addCurve(
-                to: CGPoint(x: tuftW * 0.52, y: tuftH * 0.34),
-                control1: CGPoint(x: tuftW * 0.80, y: tuftH * 0.40),
-                control2: CGPoint(x: tuftW * 0.64, y: tuftH * 0.30)
-            )
-            curl.closeSubpath()
-            tuftLayer.path = curl
-            tuftVeinLayer.isHidden = true
-
-        case .bunny:
-            // Soft puff of fur between the long ears
-            let puff = CGMutablePath()
-            puff.addEllipse(in: CGRect(x: tuftW * 0.22, y: 0, width: 3.6 * unit, height: 3.0 * unit))
-            puff.addEllipse(in: CGRect(x: tuftW * 0.42, y: tuftH * 0.18, width: 3.4 * unit, height: 3.2 * unit))
-            tuftLayer.path = puff
-            tuftVeinLayer.isHidden = true
-        }
-
         // Spud has no forehead tuft — ears carry the spring lag instead.
+        // (tuftLayer intentionally has no path; its rotation in render() is a no-op.)
         tuftLayer.path = CGMutablePath()
         tuftVeinLayer.fillColor = nil
         tuftVeinLayer.lineWidth = max(0.7, 0.7 * unit)
         tuftVeinLayer.lineCap = .round
+        tuftVeinLayer.isHidden = true
 
-        // MARK: - Animal ears, tail, nose, markings
+        // MARK: - Animal ears, nose, markings
         let headTopY = by + bodyH
         switch shape {
         case .cat:
@@ -633,21 +591,6 @@ final class PetLayerRenderer {
             leftEarBaseAngle = 0.06
             rightEarBaseAngle = -0.06
 
-            // Long tail curling up the right side
-            tailLayer.bounds = CGRect(x: 0, y: 0, width: 9 * unit, height: 10 * unit)
-            tailLayer.anchorPoint = CGPoint(x: 0.10, y: 0.16)
-            tailLayer.position = CGPoint(x: cx + bodyW * 0.48, y: by + 1.2 * unit)
-            let tailPath = CGMutablePath()
-            tailPath.move(to: CGPoint(x: 1.2 * unit, y: 1.4 * unit))
-            tailPath.addCurve(
-                to: CGPoint(x: 7.4 * unit, y: 8.6 * unit),
-                control1: CGPoint(x: 4.6 * unit, y: 1.2 * unit),
-                control2: CGPoint(x: 8.0 * unit, y: 4.4 * unit)
-            )
-            tailLayer.path = tailPath
-            tailLayer.lineWidth = max(1.4, 2.5 * unit)
-            tailLayer.lineCap = .round
-
         case .dog:
             // Floppy teardrop ears hanging beside the cheeks
             let earW = 6.2 * unit, earH = 10.8 * unit
@@ -678,21 +621,6 @@ final class PetLayerRenderer {
             }
             leftEarBaseAngle = -0.10
             rightEarBaseAngle = 0.10
-
-            // Short happy tail stub on the right
-            tailLayer.bounds = CGRect(x: 0, y: 0, width: 7 * unit, height: 7 * unit)
-            tailLayer.anchorPoint = CGPoint(x: 0.12, y: 0.20)
-            tailLayer.position = CGPoint(x: cx + bodyW * 0.50, y: by + 1.4 * unit)
-            let tailPath = CGMutablePath()
-            tailPath.move(to: CGPoint(x: 1.0 * unit, y: 1.2 * unit))
-            tailPath.addCurve(
-                to: CGPoint(x: 5.6 * unit, y: 5.4 * unit),
-                control1: CGPoint(x: 2.8 * unit, y: 1.4 * unit),
-                control2: CGPoint(x: 5.2 * unit, y: 2.8 * unit)
-            )
-            tailLayer.path = tailPath
-            tailLayer.lineWidth = max(1.6, 3.0 * unit)
-            tailLayer.lineCap = .round
 
         case .bunny:
             // Long upright ears with rounded tips, leaning gently outward
@@ -726,12 +654,6 @@ final class PetLayerRenderer {
             }
             leftEarBaseAngle = 0.15
             rightEarBaseAngle = -0.15
-
-            // Round powder-puff tail on the left
-            tailLayer.bounds = CGRect(x: 0, y: 0, width: 5.2 * unit, height: 5.2 * unit)
-            tailLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            tailLayer.position = CGPoint(x: cx - bodyW * 0.54, y: by + 2.6 * unit)
-            tailLayer.path = CGPath(ellipseIn: tailLayer.bounds, transform: nil)
         }
 
         // No visible tail in the Spud composition (head behind desk only).

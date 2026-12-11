@@ -104,12 +104,13 @@ enum PetSnapshotRenderer {
     }
 
     /// Exports a smooth looping animated GIF of the pet typing (60 frames @ 24fps = 2.5s loop).
+    /// Async with a yield per frame so the UI stays responsive during export.
     static func exportTypingGIF(
         selection: SpriteSelection,
         to destinationURL: URL,
         size: CGSize = CGSize(width: 340, height: 220),
         scale: CGFloat = 2.0
-    ) throws {
+    ) async throws {
         let fps = 24.0
         let frameCount = 60
         let frameDelay = 1.0 / fps
@@ -163,6 +164,7 @@ enum PetSnapshotRenderer {
             if let cg = ctx.makeImage() {
                 CGImageDestinationAddImage(dest, cg, frameProps)
             }
+            await Task.yield()
         }
 
         guard CGImageDestinationFinalize(dest) else {
@@ -211,7 +213,17 @@ enum PetSnapshotRenderer {
         let cs = CGColorSpaceCreateDeviceRGB()
 
         for frameIdx in 0..<totalFrames {
+            // Bounded wait: bail out (instead of hanging forever) if the
+            // writer fails or stalls.
+            var waitAttempts = 0
             while !input.isReadyForMoreMediaData {
+                if writer.status == .failed {
+                    throw writer.error ?? NSError(domain: "TewExport", code: 5, userInfo: [NSLocalizedDescriptionKey: "MP4 writer failed while waiting for media data."])
+                }
+                guard waitAttempts < 2000 else {
+                    throw NSError(domain: "TewExport", code: 6, userInfo: [NSLocalizedDescriptionKey: "MP4 writer stalled waiting for media data."])
+                }
+                waitAttempts += 1
                 try? await Task.sleep(for: .milliseconds(5))
             }
 

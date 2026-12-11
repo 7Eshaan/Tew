@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 struct HiddenMenuBarWindowView: View {
+    // Observed so theme (accent) changes re-render this window too.
+    @ObservedObject var coordinator: PetCoordinator
     let reason: String
     var onOpenSettings: () -> Void
     var onDismiss: () -> Void

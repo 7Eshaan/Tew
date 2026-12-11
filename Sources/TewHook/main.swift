@@ -21,10 +21,19 @@ func runHook() {
     }
 
     let ppid = getppid()
-    let sessionEnv = ProcessInfo.processInfo.environment["CLAUDE_SESSION_ID"]
+    // Optional 4th argument: explicit session key (OpenCode plugin passes
+    // its sessionID). Accepted only if plain identifier characters, so a
+    // stray argument can never smuggle arbitrary text into the packet.
+    let argSession = args.count >= 4 ? String(args[3].prefix(48)) : ""
+    let isValidArgSession = !argSession.isEmpty && argSession.allSatisfy {
+        $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "."
+    }
+    let sessionEnv = isValidArgSession ? argSession : nil
+    let envSession = ProcessInfo.processInfo.environment["CLAUDE_SESSION_ID"]
         ?? ProcessInfo.processInfo.environment["CODEX_THREAD_ID"]
         ?? ProcessInfo.processInfo.environment["TERM_SESSION_ID"]
-    let sessionKey = sessionEnv.map { String($0.prefix(32)) } ?? "pid-\(ppid)"
+        ?? ProcessInfo.processInfo.environment["ANTIGRAVITY_CONVERSATION_ID"]
+    let sessionKey = sessionEnv ?? envSession.map { String($0.prefix(32)) } ?? "pid-\(ppid)"
 
     let packet = AgentHookPacket(
         provider: provider,

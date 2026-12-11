@@ -181,6 +181,7 @@ public final class KeystrokeCounter: @unchecked Sendable {
         defer { lock.unlock() }
 
         pruneRecentTimestamps(now: now)
+        pruneDailyKeystrokes(now: now)
         let today = dailyKeystrokes[Self.dayKey(for: Date(timeIntervalSince1970: now), calendar: calendar)] ?? 0
         let liveKPM: Double? = countingActive ? Double(recentTimestamps.count) : nil
         return KeystrokeSnapshot(
@@ -250,6 +251,16 @@ public final class KeystrokeCounter: @unchecked Sendable {
         }
         lastPersonalBestTriggerTime = timestamp
         return true
+    }
+
+    /// Drops daily aggregates far in the past so the persisted dictionary
+    /// stays bounded. All-time total is unaffected. Day keys are zero-padded
+    /// `YYYY-MM-DD`, so lexicographic comparison is chronological.
+    /// Caller holds `lock`. 800 days is far beyond any displayable streak.
+    private func pruneDailyKeystrokes(now: TimeInterval) {
+        let cutoffDate = Date(timeIntervalSince1970: now).addingTimeInterval(-800 * 24 * 60 * 60)
+        let cutoffKey = Self.dayKey(for: cutoffDate, calendar: calendar)
+        dailyKeystrokes = dailyKeystrokes.filter { $0.key >= cutoffKey }
     }
 
     private func pruneRecentTimestamps(now: TimeInterval) {

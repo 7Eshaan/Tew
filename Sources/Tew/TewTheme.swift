@@ -1,29 +1,126 @@
+import AppKit
 import SwiftUI
 
 /// Black-and-crème design system.
 /// Pure black surfaces, warm crème hairlines/type/accents (yellow-leaning).
+///
+/// The accent is user-customisable (Settings → Accent). Layering rule:
+/// **surfaces never follow the accent** — backgrounds stay pure black and
+/// card fills/strokes/hairlines use the fixed neutral `creme` below. The
+/// accent drives only accent elements (switches, selected strokes, links,
+/// tints) and the text tints derived from it (`textPrimary/Secondary/
+/// Tertiary`). Every view reading `TewTheme.*` picks up a new accent on its
+/// next render (views observe the coordinator, which publishes accent
+/// changes). The pet artwork in `PetLayerRenderer` deliberately does not
+/// follow the UI accent either.
 enum TewTheme {
     static let backgroundDeep = Color(red: 0.02, green: 0.02, blue: 0.02)
     static let backgroundRaised = Color(red: 0.05, green: 0.05, blue: 0.05)
 
-    /// Warm crème (yellowish) — the UI accent replacing white.
-    static let creme = Color(red: 1.00, green: 0.93, blue: 0.80)
-    /// Slightly deeper golden crème for selected/active accents.
-    static let accent = Color(red: 1.00, green: 0.89, blue: 0.64)
-    static let accentDim = creme.opacity(0.60)
-
-    static let cardFill = creme.opacity(0.06)
-    static let cardFillStrong = creme.opacity(0.12)
-    static let cardStroke = creme.opacity(0.14)
-    static let cardStrokeBright = accent
-
-    static let textPrimary = Color(red: 1.00, green: 0.96, blue: 0.87)
-    static let textSecondary = creme.opacity(0.55)
-    static let textTertiary = creme.opacity(0.32)
-
     static let tileRadius: CGFloat = 18
     static let heroRadius: CGFloat = 22
     static let chipRadius: CGFloat = 12
+
+    // MARK: - Live palette
+
+    /// The original golden-crème accent, used when no custom accent is set.
+    static let defaultAccentHex = "#FFE3A3"
+    private static let defaultAccent = NSColor(srgbRed: 1.00, green: 0.89, blue: 0.64, alpha: 1)
+    // Main-actor UI state in practice (written only via the coordinator).
+    nonisolated(unsafe) private static var currentAccent = defaultAccent
+
+    /// Fixed neutral crème for surfaces/hairlines — deliberately NOT derived
+    /// from the accent, so card backgrounds never change colour.
+    static let creme = Color(red: 1.00, green: 0.93, blue: 0.80)
+    /// The live accent (custom colour, or the default golden crème).
+    static var accent: Color { Color(nsColor: currentAccent) }
+    static var accentDim: Color { accent.opacity(0.60) }
+
+    // Surfaces: fixed neutrals, independent of the accent.
+    static var cardFill: Color { creme.opacity(0.06) }
+    static var cardFillStrong: Color { creme.opacity(0.12) }
+    static var cardStroke: Color { creme.opacity(0.14) }
+    static var cardStrokeBright: Color { accent }
+
+    // Text: tinted by the accent (blended toward white so it stays legible
+    // on black). With the default accent these reproduce the original
+    // warm-white text colours.
+    static var textPrimary: Color { Color(nsColor: blend(currentAccent, with: .white, amount: 0.65)) }
+    static var textSecondary: Color { Color(nsColor: blend(currentAccent, with: .white, amount: 0.35)).opacity(0.55) }
+    static var textTertiary: Color { Color(nsColor: blend(currentAccent, with: .white, amount: 0.35)).opacity(0.32) }
+
+    // MARK: - Accent application
+
+    /// Current accent as an AppKit colour (for non-SwiftUI UI, e.g. the
+    /// menu-bar keystroke count text layer).
+    static var accentNSColor: NSColor { currentAccent }
+
+    static var isUsingDefaultAccent: Bool {
+        hexString(fromNS: currentAccent) == defaultAccentHex
+    }
+
+    /// Applies a custom accent hex (`#RRGGBB`); nil/invalid restores the
+    /// default golden-crème accent. Only the accent (and the text tints
+    /// derived from it) change — surfaces stay fixed neutral/black.
+    static func applyAccentHex(_ hex: String?) {
+        guard let hex, let color = nsColor(fromHex: hex) else {
+            currentAccent = defaultAccent
+            return
+        }
+        currentAccent = color
+    }
+
+    static func applyAccent(_ color: Color) {
+        applyAccentHex(hexString(from: color))
+    }
+
+    // MARK: - Hex helpers
+
+    /// `"#RRGGBB"` uppercase, accepting input with or without `#`.
+    static func normalizedHex(_ input: String) -> String? {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, text.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return "#" + text.uppercased()
+    }
+
+    static func hexString(from color: Color) -> String {
+        hexString(fromNS: NSColor(color))
+    }
+
+    static func hexString(fromNS color: NSColor) -> String {
+        let c = srgb(color)
+        func byte(_ v: CGFloat) -> Int { max(0, min(255, Int(round(v * 255)))) }
+        return String(format: "#%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent))
+    }
+
+    static func nsColor(fromHex hex: String) -> NSColor? {
+        guard let normalized = normalizedHex(hex),
+              let value = UInt32(normalized.dropFirst(), radix: 16) else { return nil }
+        return NSColor(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255.0,
+            green: CGFloat((value >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(value & 0xFF) / 255.0,
+            alpha: 1
+        )
+    }
+
+    private static func srgb(_ color: NSColor) -> NSColor {
+        color.usingColorSpace(.sRGB) ?? color
+    }
+
+    private static func blend(_ color: NSColor, with other: NSColor, amount: CGFloat) -> NSColor {
+        let a = srgb(color)
+        let b = srgb(other)
+        let t = max(0, min(1, amount))
+        func mix(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * t }
+        return NSColor(
+            srgbRed: mix(a.redComponent, b.redComponent),
+            green: mix(a.greenComponent, b.greenComponent),
+            blue: mix(a.blueComponent, b.blueComponent),
+            alpha: 1
+        )
+    }
 }
 
 /// Flat black backdrop. No gradients.
@@ -74,6 +171,39 @@ struct TewIconChip: View {
                 .foregroundStyle(tint)
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// Accent switch used for every boolean preference in Tew.
+/// Drawn manually because the system switch's tint is not reliably honoured
+/// in Tew's popover window (ON tracks rendered grey and tinted links rendered
+/// system blue). This component always paints the accent track when on.
+struct TewSwitch: View {
+    @Binding var isOn: Bool
+    var accessibilityLabelText: String = ""
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                isOn.toggle()
+            }
+        } label: {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(isOn ? TewTheme.accent : TewTheme.creme.opacity(0.20))
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 16, height: 16)
+                    .shadow(color: Color.black.opacity(0.25), radius: 1.5, y: 1)
+                    .offset(x: isOn ? 18 : 2)
+            }
+            .frame(width: 36, height: 20)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .help(accessibilityLabelText)
     }
 }
 

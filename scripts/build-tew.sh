@@ -86,10 +86,9 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>Tew optionally listens for keyDown timing and hand side (never character text) for left/right paw animation and precise keystroke counting (aggregate counts only).</string>
     <key>SUFeedURL</key>
     <string>https://raw.githubusercontent.com/7Eshaan/Tew/main/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>${SPARKLE_PUBLIC_ED_KEY:-REPLACE_WITH_SPARKLE_PUBLIC_EDDSA_KEY}</string>
-    <key>SUEnableAutomaticChecks</key>
-    <true/>
+    <!-- No SUPublicEDKey/Sparkle yet: releases are ad-hoc signed; the manual
+         appcast check in UpdateChecker only needs SUFeedURL. Add a real
+         EdDSA key here only together with Sparkle + signed appcast entries. -->
 </dict>
 </plist>
 EOF
