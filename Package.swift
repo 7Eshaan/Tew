@@ -20,6 +20,9 @@ let package = Package(
             name: "Tew",
             dependencies: ["TewCore"],
             path: "Sources/Tew",
+            resources: [
+                .copy("Resources")
+            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("Carbon"),

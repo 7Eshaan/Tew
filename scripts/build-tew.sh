@@ -51,9 +51,10 @@ ARM_HOOK="$ROOT_DIR/.build-arm64/release/TewHook"
 X86_HOOK="$ROOT_DIR/.build-x86_64/release/TewHook"
 
 rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR"
+mkdir -p "$MACOS_DIR" "$CONTENTS_DIR/Resources"
 lipo -create "$ARM_BIN" "$X86_BIN" -output "$MACOS_DIR/Tew"
 lipo -create "$ARM_HOOK" "$X86_HOOK" -output "$MACOS_DIR/TewHook"
+cp -R "$ROOT_DIR/Sources/Tew/Resources/ProviderLogos" "$CONTENTS_DIR/Resources/ProviderLogos"
 
 cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>

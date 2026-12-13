@@ -5,12 +5,12 @@ import Foundation
 import TewCore
 
 enum InputMode: String, Sendable {
-    case eventTapActive = "Input Monitoring Active (Precise)"
-    case permissionFreeCounter = "Permission-Free Mode (Counter)"
-    case deniedFallback = "Permission Declined (Counter Fallback)"
-    case promptSuppressedFallback = "Enable in System Settings (Counter Fallback)"
-    case needsRelaunch = "Relaunch Required to Activate Tap"
-    case revokedFallback = "Permission Revoked (Counter Fallback)"
+    case eventTapActive = "Keystroke Counter Active"
+    case permissionFreeCounter = "Permission-Free Mode"
+    case deniedFallback = "Permission Declined (Counter Paused)"
+    case promptSuppressedFallback = "Enable in System Settings (Counter Paused)"
+    case needsRelaunch = "Relaunch Required to Activate Counter"
+    case revokedFallback = "Permission Revoked (Counter Paused)"
 }
 
 private final class SendableBox<T>: @unchecked Sendable {
@@ -109,6 +109,8 @@ final class InputMonitorService: ObservableObject {
     /// Precise (tap-delivered) keystroke observations for the keystroke counter.
     var onCountingEvent: ((KeystrokeObservation) -> Void)?
     var onCounterDelta: ((UInt32) -> Void)?
+    /// Fired synchronously whenever `isCountingActive` changes so `KeystrokeCounter` stays in lockstep.
+    var onCountingActiveChanged: ((Bool) -> Void)?
 
     private var nextCountingSequence: UInt64 = 0
 
@@ -151,22 +153,50 @@ final class InputMonitorService: ObservableObject {
 
     func refreshAndStart() {
         let granted = CGPreflightListenEventAccess()
+
+        // Never tear down an already-running, enabled tap just because
+        // CGPreflightListenEventAccess() returned a stale process-cached false.
+        if let port = tapPort {
+            if CGEvent.tapIsEnabled(tap: port) {
+                hasPermission = true
+                mode = .eventTapActive
+                syncCountingActive()
+                return
+            } else {
+                teardownTap()
+                hasPermission = granted
+                mode = .revokedFallback
+                ensureCounterTimer(sleeping: isSleeping)
+                syncCountingActive()
+                return
+            }
+        }
+
         hasPermission = granted
         if granted {
+            startTap()
             if tapPort == nil {
-                startTap()
+                mode = .needsRelaunch
+                ensureCounterTimer(sleeping: isSleeping)
+            }
+        } else if mode == .promptSuppressedFallback || mode == .deniedFallback || mode == .needsRelaunch {
+            // User already initiated enabling and returned from System Settings:
+            // try creating the tap directly; if macOS requires a relaunch to pick up
+            // the new TCC grant, surface `.needsRelaunch`.
+            startTap()
+            if tapPort == nil {
+                mode = .needsRelaunch
+                ensureCounterTimer(sleeping: isSleeping)
             }
         } else {
-            if tapPort != nil {
-                teardownTap()
+            if mode == .eventTapActive {
                 mode = .revokedFallback
-            } else if mode == .eventTapActive {
-                mode = .revokedFallback
-            } else if mode != .deniedFallback && mode != .promptSuppressedFallback && mode != .needsRelaunch {
+            } else {
                 mode = .permissionFreeCounter
             }
             ensureCounterTimer(sleeping: isSleeping)
         }
+        syncCountingActive()
     }
 
     /// Adjusts fallback polling & App Nap activity when the pet sleeps.
@@ -182,26 +212,39 @@ final class InputMonitorService: ObservableObject {
     }
 
     func requestInputMonitoring() {
+        if let port = tapPort, CGEvent.tapIsEnabled(tap: port) {
+            hasPermission = true
+            mode = .eventTapActive
+            syncCountingActive()
+            return
+        }
+
         if CGPreflightListenEventAccess() {
             hasPermission = true
             startTap()
+            if tapPort == nil {
+                mode = .needsRelaunch
+                ensureCounterTimer(sleeping: isSleeping)
+            }
             return
         }
 
         let start = ContinuousClock.now
         let granted = CGRequestListenEventAccess()
         let elapsed = ContinuousClock.now - start
-        hasPermission = CGPreflightListenEventAccess()
 
-        if granted || hasPermission {
-            startTap()
-            if tapPort == nil {
-                mode = .needsRelaunch
-            }
+        // Always attempt creating the listen-only tap right after the user explicitly
+        // clicks Enable — CGPreflightListenEventAccess() can stay process-cached `false`
+        // even when TCC allows tapCreate immediately.
+        startTap()
+        if tapPort != nil {
             return
         }
 
-        if elapsed < .milliseconds(150) {
+        hasPermission = granted || CGPreflightListenEventAccess()
+        if hasPermission {
+            mode = .needsRelaunch
+        } else if elapsed < .milliseconds(150) {
             mode = .promptSuppressedFallback
             openInputMonitoringSettings()
         } else {
@@ -217,6 +260,21 @@ final class InputMonitorService: ObservableObject {
     }
 
     func relaunchApp() {
+        let bundlePath = Bundle.main.bundleURL.path
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = [
+            "-c",
+            "for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 \"$1\" 2>/dev/null || break; sleep 0.05; done; /usr/bin/open \"$2\"",
+            "_",
+            "\(pid)",
+            bundlePath
+        ]
+        if (try? task.run()) != nil {
+            NSApp.terminate(nil)
+            return
+        }
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
@@ -229,25 +287,7 @@ final class InputMonitorService: ObservableObject {
     }
 
     private func handleAppBecameActive() {
-        let nowGranted = CGPreflightListenEventAccess()
-        let wasGranted = hasPermission
-        hasPermission = nowGranted
-
-        if nowGranted && tapPort == nil {
-            startTap()
-            if tapPort == nil {
-                mode = .needsRelaunch
-            }
-        } else if !nowGranted && wasGranted {
-            teardownTap()
-            mode = .revokedFallback
-            ensureCounterTimer(sleeping: isSleeping)
-        } else if !nowGranted && (mode == .promptSuppressedFallback || mode == .deniedFallback) {
-            startTap()
-            if tapPort == nil {
-                mode = .needsRelaunch
-            }
-        }
+        refreshAndStart()
     }
 
     // MARK: - Dedicated High-Priority CGEventTap Thread
@@ -295,6 +335,7 @@ final class InputMonitorService: ObservableObject {
         let active = tapPort != nil
         if isCountingActive != active {
             isCountingActive = active
+            onCountingActiveChanged?(active)
         }
     }
 

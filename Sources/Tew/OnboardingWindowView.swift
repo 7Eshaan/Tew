@@ -95,32 +95,38 @@ struct OnboardingWindowView: View {
                     VStack(spacing: 10) {
                         HStack(spacing: 10) {
                             TewIconChip(
-                                systemImage: inputMonitor.hasPermission ? "checkmark.shield.fill" : "keyboard",
-                                isActive: inputMonitor.hasPermission,
+                                systemImage: inputMonitor.isCountingActive ? "checkmark.shield.fill" : "keyboard",
+                                isActive: inputMonitor.isCountingActive,
                                 activeColor: TewTheme.mintLive,
                                 size: 30
                             )
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("Precise counting & left/right paws")
+                                Text(inputMonitor.isCountingActive ? "Keystroke Counter Active" : "Precise keystroke counter & left/right paws")
                                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                                     .foregroundStyle(TewTheme.textPrimary)
-                                Text(inputMonitor.hasPermission
-                                     ? "Input Monitoring enabled — ready to count."
-                                     : "Optional Input Monitoring · never reads what you type.")
+                                Text(inputMonitor.isCountingActive
+                                     ? "Counts key-downs only — never reads what you type."
+                                     : "Optional permission · never inspects or stores typed text.")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(TewTheme.textSecondary)
                             }
                             Spacer()
-                            if inputMonitor.hasPermission {
+                            if inputMonitor.isCountingActive {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(TewTheme.mintLive)
-                            } else if inputMonitor.mode == .needsRelaunch {
-                                Button("Relaunch") {
-                                    coordinator.preferences.hasCompletedOnboarding = true
-                                    inputMonitor.relaunchApp()
+                            } else if inputMonitor.mode == .needsRelaunch || inputMonitor.mode == .promptSuppressedFallback {
+                                HStack(spacing: 6) {
+                                    Button("Settings") {
+                                        inputMonitor.openInputMonitoringSettings()
+                                    }
+                                    .buttonStyle(TewSecondaryButtonStyle(compact: true))
+                                    Button("Relaunch") {
+                                        coordinator.preferences.hasCompletedOnboarding = true
+                                        inputMonitor.relaunchApp()
+                                    }
+                                    .buttonStyle(TewPrimaryButtonStyle(compact: true))
                                 }
-                                .buttonStyle(TewPrimaryButtonStyle(compact: true))
-                            } else if inputMonitor.mode == .promptSuppressedFallback || inputMonitor.mode == .deniedFallback {
+                            } else if inputMonitor.mode == .deniedFallback {
                                 Button("Open Settings") {
                                     inputMonitor.openInputMonitoringSettings()
                                 }

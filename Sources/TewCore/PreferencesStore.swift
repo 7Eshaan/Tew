@@ -21,6 +21,12 @@ public enum TewThemePreset: String, CaseIterable, Codable, Sendable, Identifiabl
 public struct TewPreferences: Codable, Sendable, Equatable {
     public var petName: String = "Tew"
     public var showKeystrokeCountInMenuBar: Bool = false
+    /// Providers whose circular 5h usage ring is pinned directly in the macOS menu bar
+    /// (independent of `showKeystrokeCountInMenuBar` — works alongside or without it).
+    public var menuBarUsageProviders: Set<AgentProvider> = []
+    /// Local 5h & weekly AI usage limits (ON by default, requires zero hooks).
+    public var showUsageLimits: Bool = true
+    /// Optional lifecycle hooks for live pet reactions (laptop, wave, celebrate).
     public var agentTrackingEnabled: Bool = false
     public var agentAlertSoundEnabled: Bool = false
     public var monochromeMenuBar: Bool = false
@@ -35,6 +41,8 @@ public struct TewPreferences: Codable, Sendable, Equatable {
     public init(
         petName: String = "Tew",
         showKeystrokeCountInMenuBar: Bool = false,
+        menuBarUsageProviders: Set<AgentProvider> = [],
+        showUsageLimits: Bool = true,
         agentTrackingEnabled: Bool = false,
         agentAlertSoundEnabled: Bool = false,
         monochromeMenuBar: Bool = false,
@@ -46,6 +54,8 @@ public struct TewPreferences: Codable, Sendable, Equatable {
     ) {
         self.petName = petName
         self.showKeystrokeCountInMenuBar = showKeystrokeCountInMenuBar
+        self.menuBarUsageProviders = menuBarUsageProviders
+        self.showUsageLimits = showUsageLimits
         self.agentTrackingEnabled = agentTrackingEnabled
         self.agentAlertSoundEnabled = agentAlertSoundEnabled
         self.monochromeMenuBar = monochromeMenuBar
@@ -60,6 +70,8 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         petName = try c.decodeIfPresent(String.self, forKey: .petName) ?? "Tew"
         showKeystrokeCountInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showKeystrokeCountInMenuBar) ?? false
+        menuBarUsageProviders = try c.decodeIfPresent(Set<AgentProvider>.self, forKey: .menuBarUsageProviders) ?? []
+        showUsageLimits = try c.decodeIfPresent(Bool.self, forKey: .showUsageLimits) ?? true
         agentTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentTrackingEnabled) ?? false
         agentAlertSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentAlertSoundEnabled) ?? false
         monochromeMenuBar = try c.decodeIfPresent(Bool.self, forKey: .monochromeMenuBar) ?? false
@@ -127,6 +139,21 @@ public enum TewStorage {
     public static func saveAgentDailySeconds(_ daily: [String: TimeInterval], to directory: URL? = nil) {
         let url = (directory ?? appSupportDirectory()).appendingPathComponent("agent_stats.json")
         guard let data = try? JSONEncoder().encode(daily) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    public static func loadAgentUsageSnapshots(from directory: URL? = nil) -> [AgentUsageSnapshot] {
+        let url = (directory ?? appSupportDirectory()).appendingPathComponent("agent_usage.json")
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([AgentUsageSnapshot].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    public static func saveAgentUsageSnapshots(_ snapshots: [AgentUsageSnapshot], to directory: URL? = nil) {
+        let url = (directory ?? appSupportDirectory()).appendingPathComponent("agent_usage.json")
+        guard let data = try? JSONEncoder().encode(snapshots) else { return }
         try? data.write(to: url, options: .atomic)
     }
 

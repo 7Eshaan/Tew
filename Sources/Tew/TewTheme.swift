@@ -53,13 +53,52 @@ enum TewTheme {
     static let amberAlert = Color(red: 0.99, green: 0.66, blue: 0.14)
     static let mintLive = Color(red: 0.38, green: 0.88, blue: 0.66)
 
-    static func providerColor(for provider: AgentProvider) -> Color {
+    static func providerNSColor(for provider: AgentProvider) -> NSColor {
         switch provider {
-        case .claudeCode: Color(red: 0.96, green: 0.56, blue: 0.42)
-        case .codex: Color(red: 0.38, green: 0.88, blue: 0.66)
-        case .cursor: Color(red: 0.46, green: 0.78, blue: 1.00)
-        case .antigravity: Color(red: 0.72, green: 0.62, blue: 1.00)
-        case .opencode: Color(red: 0.98, green: 0.82, blue: 0.44)
+        case .claudeCode: NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)  // Anthropic Terracotta #D97757
+        case .codex: NSColor(srgbRed: 0.06, green: 0.64, blue: 0.50, alpha: 1)       // OpenAI Emerald #10A37F
+        case .cursor: NSColor(srgbRed: 0.34, green: 0.78, blue: 0.98, alpha: 1)      // Cursor Ice Cyan #57C7FA
+        case .antigravity: NSColor(srgbRed: 0.35, green: 0.56, blue: 0.98, alpha: 1) // Google Antigravity Blue #598FFA
+        case .opencode: NSColor(srgbRed: 0.96, green: 0.66, blue: 0.20, alpha: 1)    // OpenCode Terminal Amber #F5A833
+        }
+    }
+
+    static func providerColor(for provider: AgentProvider) -> Color {
+        Color(nsColor: providerNSColor(for: provider))
+    }
+
+    static func providerGradient(for provider: AgentProvider) -> LinearGradient {
+        switch provider {
+        case .claudeCode:
+            return LinearGradient(
+                colors: [Color(red: 0.92, green: 0.54, blue: 0.38), Color(red: 0.80, green: 0.40, blue: 0.28)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        case .codex:
+            return LinearGradient(
+                colors: [Color(red: 0.12, green: 0.78, blue: 0.60), Color(red: 0.05, green: 0.56, blue: 0.45)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        case .cursor:
+            return LinearGradient(
+                colors: [Color(red: 0.88, green: 0.95, blue: 1.00), Color(red: 0.30, green: 0.74, blue: 0.98)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        case .antigravity:
+            return LinearGradient(
+                colors: [
+                    Color(red: 0.26, green: 0.52, blue: 0.96), // Google Blue
+                    Color(red: 0.28, green: 0.74, blue: 0.44), // Google Green
+                    Color(red: 0.96, green: 0.73, blue: 0.22), // Google Yellow
+                    Color(red: 0.92, green: 0.34, blue: 0.30), // Google Red
+                ],
+                startPoint: .bottomLeading, endPoint: .topTrailing
+            )
+        case .opencode:
+            return LinearGradient(
+                colors: [Color(red: 0.98, green: 0.76, blue: 0.34), Color(red: 0.92, green: 0.54, blue: 0.16)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
         }
     }
 

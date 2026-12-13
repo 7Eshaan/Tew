@@ -38,6 +38,7 @@ public struct HookConfigFileChange: Sendable, Equatable, Identifiable {
 /// overwriting existing user hooks or plugins.
 public enum HookConfigMerger {
     public static let hookMarker = "# tew-managed-hook"
+    public static let statusLineMarker = "# tew-managed-statusline"
 
     public static func defaultConfigURL(for provider: AgentProvider, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         switch provider {
@@ -54,9 +55,8 @@ public enum HookConfigMerger {
             // OpenCode auto-loads every .js/.ts file in the global plugins
             // directory. Respect XDG_CONFIG_HOME when set (OpenCode does).
             let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
-            let base = (xdg?.isEmpty == false)
-                ? URL(fileURLWithPath: xdg!, isDirectory: true)
-                : homeDirectory.appendingPathComponent(".config", isDirectory: true)
+            let base = (xdg.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) })
+                ?? homeDirectory.appendingPathComponent(".config", isDirectory: true)
             return base.appendingPathComponent("opencode/plugins/tew.js")
         }
     }
@@ -79,6 +79,179 @@ public enum HookConfigMerger {
 
     public static func isTewCommand(_ command: String) -> Bool {
         command.contains(hookMarker) || command.contains("TewHook")
+    }
+
+    public static func isTewStatusLineCommand(_ command: String) -> Bool {
+        command.contains(statusLineMarker) || (command.contains("TewHook") && command.contains("--statusline"))
+            || (command.contains("tew-hook") && command.contains("--statusline"))
+    }
+
+    /// Config file where the official `statusLine` telemetry bridge lives
+    /// (for providers that stream `rate_limits` via `statusLine` JSON).
+    public static func defaultUsageBridgeConfigURL(
+        for provider: AgentProvider,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL? {
+        switch provider {
+        case .claudeCode:
+            return homeDirectory.appendingPathComponent(".claude/settings.json")
+        case .antigravity:
+            return homeDirectory.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+        case .codex, .cursor, .opencode:
+            return nil
+        }
+    }
+
+    public static func isUsageBridgeInstalled(
+        for provider: AgentProvider,
+        configURL: URL? = nil
+    ) -> Bool {
+        guard let url = configURL ?? defaultUsageBridgeConfigURL(for: provider),
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              let root = try? parseJSONObject(text),
+              let sl = root["statusLine"] as? [String: Any],
+              let cmd = sl["command"] as? String else {
+            return false
+        }
+        return isTewStatusLineCommand(cmd)
+    }
+
+    public static func statusLineCommand(
+        hookExecutablePath: String,
+        provider: AgentProvider,
+        chainedCommand: String? = nil
+    ) -> String {
+        let escaped = hookExecutablePath.replacingOccurrences(of: "\"", with: "\\\"")
+        var cmd = "\"\(escaped)\" --statusline \(provider.rawValue)"
+        if let chain = chainedCommand, !chain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let b64 = Data(chain.utf8).base64EncodedString()
+            cmd += " --chain \(b64)"
+        }
+        return "\(cmd) \(statusLineMarker)"
+    }
+
+    /// Extracts an earlier chained user statusLine command if Tew wrapped one.
+    public static func extractChainedCommand(from tewStatusLineCommand: String) -> String? {
+        let tokens = tewStatusLineCommand.split(separator: " ")
+        guard let idx = tokens.firstIndex(of: "--chain"), idx + 1 < tokens.count else {
+            return nil
+        }
+        let b64 = String(tokens[idx + 1])
+        guard let data = Data(base64Encoded: b64) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    public static func previewInstallUsageBridge(
+        for provider: AgentProvider,
+        hookExecutablePath: String,
+        configURL: URL? = nil
+    ) throws -> HookConfigFileChange {
+        guard let url = configURL ?? defaultUsageBridgeConfigURL(for: provider) else {
+            throw NSError(domain: "TewHookConfig", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "\(provider.displayName) does not use a statusLine usage bridge."
+            ])
+        }
+        let existed = FileManager.default.fileExists(atPath: url.path)
+        let original = existed ? (try String(contentsOf: url, encoding: .utf8)) : ""
+        let merged = try mergeUsageBridgeJSON(original: original, provider: provider, hookExecutablePath: hookExecutablePath)
+
+        let summary: String
+        switch provider {
+        case .claudeCode:
+            summary = "Configures Claude Code's official statusLine in \(url.path) to forward only numeric 5h & weekly rate_limits to Tew locally (wraps & preserves any existing statusLine)."
+        case .antigravity:
+            summary = "Configures Antigravity CLI's official statusLine (stack_with_default: true) in \(url.path) to forward only numeric 5h & weekly rate_limits to Tew locally."
+        default:
+            summary = "Updates \(url.path) for local usage limit tracking."
+        }
+
+        return HookConfigFileChange(
+            provider: provider,
+            targetURL: url,
+            existedBefore: existed,
+            originalContent: original.isEmpty ? "(new file)" : original,
+            proposedContent: merged,
+            summary: summary
+        )
+    }
+
+    public static func previewRemoveUsageBridge(
+        for provider: AgentProvider,
+        configURL: URL? = nil
+    ) throws -> HookConfigFileChange {
+        guard let url = configURL ?? defaultUsageBridgeConfigURL(for: provider) else {
+            throw NSError(domain: "TewHookConfig", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "\(provider.displayName) does not use a statusLine usage bridge."
+            ])
+        }
+        let existed = FileManager.default.fileExists(atPath: url.path)
+        let original = existed ? (try String(contentsOf: url, encoding: .utf8)) : ""
+        let cleaned = existed ? try removeUsageBridgeFromJSON(original: original) : "{}\n"
+
+        return HookConfigFileChange(
+            provider: provider,
+            targetURL: url,
+            existedBefore: existed,
+            originalContent: original,
+            proposedContent: cleaned,
+            summary: "Removes Tew's statusLine usage bridge from \(url.path) and restores any previous statusLine command."
+        )
+    }
+
+    public static func mergeUsageBridgeJSON(
+        original: String,
+        provider: AgentProvider,
+        hookExecutablePath: String
+    ) throws -> String {
+        var root = try parseJSONObject(original)
+        var chained: String? = nil
+
+        if let existingSL = root["statusLine"] as? [String: Any],
+           let existingCmd = existingSL["command"] as? String {
+            if isTewStatusLineCommand(existingCmd) {
+                chained = extractChainedCommand(from: existingCmd)
+            } else if !existingCmd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                chained = existingCmd
+            }
+        }
+
+        let cmd = statusLineCommand(
+            hookExecutablePath: hookExecutablePath,
+            provider: provider,
+            chainedCommand: chained
+        )
+
+        var slObj: [String: Any] = [
+            "type": "command",
+            "command": cmd
+        ]
+        if provider == .antigravity {
+            slObj["enabled"] = true
+            slObj["stack_with_default"] = true
+        }
+        root["statusLine"] = slObj
+        return try encodePrettyJSON(root)
+    }
+
+    public static func removeUsageBridgeFromJSON(original: String) throws -> String {
+        guard !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "{}\n"
+        }
+        var root = try parseJSONObject(original)
+        guard let existingSL = root["statusLine"] as? [String: Any],
+              let existingCmd = existingSL["command"] as? String,
+              isTewStatusLineCommand(existingCmd) else {
+            return original
+        }
+
+        if let restored = extractChainedCommand(from: existingCmd) {
+            var restoredSL = existingSL
+            restoredSL["command"] = restored
+            root["statusLine"] = restoredSL
+        } else {
+            root.removeValue(forKey: "statusLine")
+        }
+        return try encodePrettyJSON(root)
     }
 
     // MARK: - Preview Install / Uninstall
@@ -156,7 +329,16 @@ public enum HookConfigMerger {
     public static func isInstalled(for provider: AgentProvider, configURL: URL? = nil) -> Bool {
         let url = configURL ?? defaultConfigURL(for: provider)
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
-        return isTewCommand(text)
+        if text.contains(hookMarker) { return true }
+        // Fallback for legacy installs without hookMarker: avoid matching a statusLine-only entry
+        if provider == .claudeCode,
+           let root = try? parseJSONObject(text),
+           let hooksObj = root["hooks"],
+           let hooksData = try? JSONSerialization.data(withJSONObject: hooksObj),
+           let hooksText = String(data: hooksData, encoding: .utf8) {
+            return isTewCommand(hooksText)
+        }
+        return isTewCommand(text) && !isTewStatusLineCommand(text)
     }
 
     /// Read-only check for which supported AI coding agents appear to be
@@ -176,9 +358,8 @@ public enum HookConfigMerger {
                 dir = homeDirectory.appendingPathComponent(".gemini", isDirectory: true)
             case .opencode:
                 let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
-                let base = (xdg?.isEmpty == false)
-                    ? URL(fileURLWithPath: xdg!, isDirectory: true)
-                    : homeDirectory.appendingPathComponent(".config", isDirectory: true)
+                let base = (xdg.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) })
+                    ?? homeDirectory.appendingPathComponent(".config", isDirectory: true)
                 dir = base.appendingPathComponent("opencode", isDirectory: true)
             }
             return fm.fileExists(atPath: dir.path)

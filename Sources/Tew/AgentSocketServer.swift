@@ -3,7 +3,7 @@ import Foundation
 import TewCore
 
 /// Listens on a non-blocking Unix domain datagram socket (`~/Library/Application Support/Tew/agent.sock`)
-/// for instant agent lifecycle hook events with zero polling overhead.
+/// for instant agent lifecycle hook events and local statusLine usage snapshots with zero polling overhead.
 @MainActor
 final class AgentSocketServer {
     private var socketFD: Int32 = -1
@@ -12,6 +12,7 @@ final class AgentSocketServer {
     private var socketPath: String?
 
     var onPacket: ((AgentHookPacket) -> Void)?
+    var onUsagePacket: ((AgentUsagePacket) -> Void)?
 
     func start() {
         guard socketFD < 0 else { return }
@@ -50,11 +51,20 @@ final class AgentSocketServer {
         socketFD = fd
         socketPath = path
 
-        let source = Self.makeSource(fd: fd, queue: socketQueue) { [weak self] packet in
-            Task { @MainActor [weak self] in
-                self?.onPacket?(packet)
+        let source = Self.makeSource(
+            fd: fd,
+            queue: socketQueue,
+            onHookPacket: { [weak self] packet in
+                Task { @MainActor [weak self] in
+                    self?.onPacket?(packet)
+                }
+            },
+            onUsagePacket: { [weak self] packet in
+                Task { @MainActor [weak self] in
+                    self?.onUsagePacket?(packet)
+                }
             }
-        }
+        )
         readSource = source
         source.resume()
     }
@@ -76,17 +86,21 @@ final class AgentSocketServer {
     private nonisolated static func makeSource(
         fd: Int32,
         queue: DispatchQueue,
-        onPacket: @escaping @Sendable (AgentHookPacket) -> Void
+        onHookPacket: @escaping @Sendable (AgentHookPacket) -> Void,
+        onUsagePacket: @escaping @Sendable (AgentUsagePacket) -> Void
     ) -> DispatchSourceRead {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler {
             var buffer = [UInt8](repeating: 0, count: 2048)
+            let decoder = JSONDecoder()
             while true {
                 let n = recv(fd, &buffer, buffer.count, 0)
                 if n <= 0 { break }
                 let data = Data(buffer[0..<n])
-                if let packet = try? JSONDecoder().decode(AgentHookPacket.self, from: data) {
-                    onPacket(packet)
+                if let usage = try? decoder.decode(AgentUsagePacket.self, from: data), usage.kind == "usage" {
+                    onUsagePacket(usage)
+                } else if let packet = try? decoder.decode(AgentHookPacket.self, from: data) {
+                    onHookPacket(packet)
                 }
             }
         }

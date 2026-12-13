@@ -5,6 +5,15 @@ import QuartzCore
 import SwiftUI
 import TewCore
 
+enum IslandTab: String, CaseIterable, Identifiable {
+    case home = "Home"
+    case pet = "Pet"
+    case agents = "Agents"
+    case system = "System"
+
+    var id: String { rawValue }
+}
+
 @MainActor
 final class PetCoordinator: NSObject, ObservableObject {
     let inputMonitor = InputMonitorService()
@@ -15,6 +24,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     let spriteManager = SpritePackManager()
     let agentSocket = AgentSocketServer()
     let agentTracker: AgentSessionTracker
+    let usageMonitor: AgentUsageMonitor
     let loginService = LaunchAtLoginService()
     let updateChecker = UpdateChecker()
 
@@ -26,6 +36,7 @@ final class PetCoordinator: NSObject, ObservableObject {
     @Published var keystrokeSnapshot: KeystrokeSnapshot
     @Published var agentSnapshot: AgentActivitySnapshot
     @Published var installedAgentHooks: Set<AgentProvider> = []
+    @Published var installedUsageBridges: Set<AgentProvider> = []
     @Published private(set) var detectedAgentProviders: [AgentProvider] = []
     @Published var preferences: TewPreferences {
         didSet {
@@ -38,15 +49,23 @@ final class PetCoordinator: NSObject, ObservableObject {
     @Published var isPopoverOpen: Bool = false {
         didSet {
             if isPopoverOpen {
+                inputMonitor.refreshAndStart()
+                keystrokeCounter.setCountingActive(inputMonitor.isCountingActive)
                 refreshKeystrokeSnapshot()
                 refreshRhythmBars()
                 refreshInstalledAgentHooks()
+                if preferences.showUsageLimits || preferences.agentTrackingEnabled {
+                    usageMonitor.refreshNow()
+                }
             }
         }
     }
-    /// Dynamic Island expanded/collapsed state. Published on the coordinator
-    /// so SwiftUI invalidates reliably even while the display link is paused during sleep.
+    /// Dynamic Island expanded/collapsed state & active tab.
     @Published var islandExpanded: Bool = false
+    @Published var islandTab: IslandTab = .home
+    /// Set true while presenting an NSOpenPanel from inside the island so
+    /// resign-active does not dismiss the island mid-selection.
+    var isPresentingModalPanel: Bool = false
 
     @Published private(set) var systemReduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     @Published private(set) var systemLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -62,7 +81,6 @@ final class PetCoordinator: NSObject, ObservableObject {
     private var keystrokeDirty: Bool = false
     private var lastKeystrokePersistTime: TimeInterval = 0
     private var lastAgentOverallState: AgentLifecycleState = .idle
-    private var countingActiveTask: Task<Void, Never>?
     private var agentSweepTimer: Timer?
 
     var effectiveReduceMotion: Bool { systemReduceMotion }
@@ -70,8 +88,9 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     var onTogglePopoverRequested: (() -> Void)?
     var onOpenSettingsRequested: (() -> Void)?
-    var onOpenShareRequested: (() -> Void)?
     var onOpenAgentsSettingsRequested: (() -> Void)?
+    var onShowOnboardingRequested: (() -> Void)?
+    var onCheckMenuBarVisibilityRequested: (() -> Void)?
 
     init(ephemeral: Bool = false) {
         self.isEphemeral = ephemeral
@@ -81,12 +100,16 @@ final class PetCoordinator: NSObject, ObservableObject {
         let persistedKeystrokes = ephemeral ? PersistedKeystrokeStats() : TewStorage.loadKeystrokeStats()
         let persistedAgent = ephemeral ? [:] : TewStorage.loadAgentDailySeconds()
         let counter = KeystrokeCounter(persisted: persistedKeystrokes)
+        // Synchronously align KeystrokeCounter with InputMonitorService's tap state
+        // before taking the initial snapshot so UI never flashes stale "paused" state.
+        counter.setCountingActive(inputMonitor.isCountingActive)
         let aTracker = AgentSessionTracker(persistedDailySeconds: persistedAgent)
         let sm = PetStateMachine(now: now, sleepTimeoutSeconds: prefs.sleepTimeoutSeconds)
 
         self.preferences = prefs
         self.keystrokeCounter = counter
         self.agentTracker = aTracker
+        self.usageMonitor = AgentUsageMonitor(ephemeral: ephemeral)
         self.stateMachine = sm
         let initialSnap = sm.step(at: now)
         self.snapshot = initialSnap
@@ -103,6 +126,7 @@ final class PetCoordinator: NSObject, ObservableObject {
         menuBar.setAccentColor(prefs.themePreset == .obsidianCreme ? nil : TewTheme.accentNSColor)
         menuBar.setMonochrome(prefs.monochromeMenuBar)
 
+        refreshInstalledHookHelperIfPresent()
         refreshInstalledAgentHooks()
         syncPreferencesToSubsystems()
         applyMotionEnvironment()
@@ -116,10 +140,9 @@ final class PetCoordinator: NSObject, ObservableObject {
             persistKeystrokeStatsIfDirty(force: true)
             TewStorage.saveAgentDailySeconds(agentTracker.exportDailySeconds())
         }
-        countingActiveTask?.cancel()
-        countingActiveTask = nil
         agentSweepTimer?.invalidate()
         agentSweepTimer = nil
+        usageMonitor.shutdown()
         agentSocket.stop()
         hotkeyManager.shutdown()
         displayLink?.invalidate()
@@ -200,9 +223,11 @@ final class PetCoordinator: NSObject, ObservableObject {
             case .counted:
                 self.keystrokeDirty = true
                 self.menuBar.setKeystrokeCount(self.keystrokeCounter.currentTotalKeystrokes)
+                if self.isPopoverOpen { self.refreshKeystrokeSnapshot() }
             case .countedNewPersonalBest:
                 self.keystrokeDirty = true
                 self.menuBar.setKeystrokeCount(self.keystrokeCounter.currentTotalKeystrokes)
+                if self.isPopoverOpen { self.refreshKeystrokeSnapshot() }
                 self.stateMachine.triggerNewPersonalBest(at: ProcessInfo.processInfo.systemUptime)
             case .ignored:
                 break
@@ -216,6 +241,12 @@ final class PetCoordinator: NSObject, ObservableObject {
             self.ensureDisplayLinkRunning()
         }
 
+        inputMonitor.onCountingActiveChanged = { [weak self] active in
+            guard let self else { return }
+            self.keystrokeCounter.setCountingActive(active)
+            self.refreshKeystrokeSnapshot()
+        }
+
         hotkeyManager.onOpenTew = { [weak self] in
             self?.onOpenSettingsRequested?()
         }
@@ -223,6 +254,13 @@ final class PetCoordinator: NSObject, ObservableObject {
         agentSocket.onPacket = { [weak self] packet in
             self?.handleAgentPacket(packet)
         }
+        agentSocket.onUsagePacket = { [weak self] packet in
+            self?.usageMonitor.ingest(packet)
+        }
+        usageMonitor.onSnapshotsChanged = { [weak self] snapshots in
+            self?.menuBar.setUsageSnapshots(snapshots)
+        }
+        menuBar.setUsageSnapshots(usageMonitor.snapshots)
 
         menuBar.onLeftClick = { [weak self] in
             self?.onTogglePopoverRequested?()
@@ -265,14 +303,6 @@ final class PetCoordinator: NSObject, ObservableObject {
                 self.applyMotionEnvironment()
             }
         }
-
-        countingActiveTask = Task { [weak self] in
-            guard let self else { return }
-            for await active in self.inputMonitor.$isCountingActive.values {
-                self.keystrokeCounter.setCountingActive(active)
-                self.refreshKeystrokeSnapshot()
-            }
-        }
     }
 
     /// Erases all keystroke counts and persists the zeroed state immediately.
@@ -290,6 +320,8 @@ final class PetCoordinator: NSObject, ObservableObject {
         menuBar.setMonochrome(preferences.monochromeMenuBar)
         menuBar.setShowKeystrokeCount(preferences.showKeystrokeCountInMenuBar)
         menuBar.setKeystrokeCount(keystrokeCounter.currentTotalKeystrokes)
+        menuBar.setPinnedUsageProviders(preferences.menuBarUsageProviders)
+        menuBar.setUsageSnapshots(usageMonitor.snapshots)
         stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
 
         let sprite = activeSpriteSelection
@@ -298,10 +330,16 @@ final class PetCoordinator: NSObject, ObservableObject {
             renderer.setSpriteSelection(previewForcedSelections[id] ?? sprite)
         }
 
-        if preferences.agentTrackingEnabled {
+        let needsUsage = preferences.showUsageLimits || !preferences.menuBarUsageProviders.isEmpty
+        let needsSocket = needsUsage || preferences.agentTrackingEnabled
+        if needsSocket {
             agentSocket.start()
         } else {
             agentSocket.stop()
+        }
+        usageMonitor.setActive(needsUsage || preferences.agentTrackingEnabled)
+
+        if !preferences.agentTrackingEnabled {
             agentSweepTimer?.invalidate()
             agentSweepTimer = nil
             agentTracker.clearAll(at: Date().timeIntervalSince1970)
@@ -311,14 +349,32 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
 
     func refreshInstalledAgentHooks() {
-        var set: Set<AgentProvider> = []
+        var hookSet: Set<AgentProvider> = []
+        var usageSet: Set<AgentProvider> = []
         for p in AgentProvider.allCases {
             if HookConfigMerger.isInstalled(for: p) {
-                set.insert(p)
+                hookSet.insert(p)
+            }
+            if HookConfigMerger.isUsageBridgeInstalled(for: p) {
+                usageSet.insert(p)
             }
         }
-        installedAgentHooks = set
+        installedAgentHooks = hookSet
+        installedUsageBridges = usageSet
         detectedAgentProviders = HookConfigMerger.detectAvailableProviders()
+    }
+
+    /// Keeps `~/Library/Application Support/Tew/tew-hook` synced with the bundled
+    /// `TewHook` binary after app updates if the user has already installed hooks or statusLine.
+    private func refreshInstalledHookHelperIfPresent() {
+        let installed = TewStorage.installedHookHelperURL()
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/TewHook")
+        guard FileManager.default.fileExists(atPath: installed.path),
+              FileManager.default.isExecutableFile(atPath: bundled.path) else {
+            return
+        }
+        try? FileManager.default.removeItem(at: installed)
+        try? FileManager.default.copyItem(at: bundled, to: installed)
     }
 
     func resolvedHookExecutablePath() -> String {
@@ -430,6 +486,7 @@ final class PetCoordinator: NSObject, ObservableObject {
 
     private func ensureDisplayLinkRunning() {
         inputMonitor.setSleeping(false)
+        usageMonitor.setSleeping(false)
         guard displayLink == nil else { return }
         if let link = menuBar.makeDisplayLink(target: self, selector: #selector(onDisplayFrame(_:))) {
             displayLink = link
@@ -442,6 +499,7 @@ final class PetCoordinator: NSObject, ObservableObject {
         displayLink?.invalidate()
         displayLink = nil
         inputMonitor.setSleeping(true)
+        usageMonitor.setSleeping(true)
         menuBar.enterNativeSleep(reduceMotion: effectiveReduceMotion)
         for renderer in previewRenderers.values {
             renderer.startNativeSleepAnimation(reduceMotion: effectiveReduceMotion)
