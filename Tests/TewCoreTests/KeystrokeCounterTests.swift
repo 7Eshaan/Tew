@@ -178,18 +178,27 @@ struct KeystrokeCounterTests {
         #expect(decoded == prefs)
     }
 
-    @Test("Preferences round-trip custom accent hex, legacy payload defaults to nil")
-    func preferencesAccentRoundTrip() throws {
-        let custom = TewPreferences(accentColorHex: "#FF8FA3")
+    @Test("Preferences round-trip theme preset & new toggles, legacy payload uses clean defaults")
+    func preferencesThemePresetRoundTrip() throws {
+        let custom = TewPreferences(
+            agentAlertSoundEnabled: true,
+            monochromeMenuBar: true,
+            themePreset: .matcha
+        )
         let data = try JSONEncoder().encode(custom)
         let decoded = try JSONDecoder().decode(TewPreferences.self, from: data)
         #expect(decoded == custom)
-        #expect(decoded.accentColorHex == "#FF8FA3")
+        #expect(decoded.themePreset == .matcha)
+        #expect(decoded.monochromeMenuBar == true)
+        #expect(decoded.agentAlertSoundEnabled == true)
 
-        let plain = TewPreferences()
-        let plainData = try JSONEncoder().encode(plain)
-        let plainDecoded = try JSONDecoder().decode(TewPreferences.self, from: plainData)
-        #expect(plainDecoded.accentColorHex == nil)
+        // Legacy payload from an older version (with accentColorHex, without themePreset/monochromeMenuBar)
+        let legacyJSON = ##"{"petName":"Miso","accentColorHex":"#FF8FA3"}"##.data(using: .utf8)!
+        let legacyDecoded = try JSONDecoder().decode(TewPreferences.self, from: legacyJSON)
+        #expect(legacyDecoded.petName == "Miso")
+        #expect(legacyDecoded.themePreset == .obsidianCreme)
+        #expect(legacyDecoded.monochromeMenuBar == false)
+        #expect(legacyDecoded.agentAlertSoundEnabled == false)
     }
 
     @Test("Snapshot prunes daily counts older than 800 days but preserves the all-time total")

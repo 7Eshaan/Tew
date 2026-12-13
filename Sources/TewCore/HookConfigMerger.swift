@@ -159,6 +159,32 @@ public enum HookConfigMerger {
         return isTewCommand(text)
     }
 
+    /// Read-only check for which supported AI coding agents appear to be
+    /// installed on this Mac (by checking their standard config directories).
+    public static func detectAvailableProviders(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [AgentProvider] {
+        let fm = FileManager.default
+        return AgentProvider.allCases.filter { provider in
+            let dir: URL
+            switch provider {
+            case .claudeCode:
+                dir = homeDirectory.appendingPathComponent(".claude", isDirectory: true)
+            case .codex:
+                dir = homeDirectory.appendingPathComponent(".codex", isDirectory: true)
+            case .cursor:
+                dir = homeDirectory.appendingPathComponent(".cursor", isDirectory: true)
+            case .antigravity:
+                dir = homeDirectory.appendingPathComponent(".gemini", isDirectory: true)
+            case .opencode:
+                let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
+                let base = (xdg?.isEmpty == false)
+                    ? URL(fileURLWithPath: xdg!, isDirectory: true)
+                    : homeDirectory.appendingPathComponent(".config", isDirectory: true)
+                dir = base.appendingPathComponent("opencode", isDirectory: true)
+            }
+            return fm.fileExists(atPath: dir.path)
+        }
+    }
+
     // MARK: - Apply with Backup
 
     @discardableResult

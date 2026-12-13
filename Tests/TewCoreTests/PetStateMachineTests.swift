@@ -106,4 +106,42 @@ struct PetStateMachineTests {
         }
         #expect(tracker.smoothedKeysPerSecond < 0.0001)
     }
+
+    @Test("Paw tap drives impact puff, desk bounce, opposite paw lift, and rhythm bars")
+    func pawTapImpactDeskBounceAndRhythmBars() {
+        let sm = PetStateMachine(now: 1.0)
+        sm.recordKeyEvent(ReducedKeyEvent(timestamp: 1.0, category: .leftHand))
+        let snap = sm.step(at: 1.016)
+        #expect(snap.leftPawImpact > 0.2)
+        #expect(snap.deskBounce < 0.0)
+        #expect(snap.rightPawPress < 0.0) // opposite paw lifted in bongo anticipation
+
+        let bars = sm.activityTracker.rhythmBars(count: 10, window: 5.0, at: 1.02)
+        #expect(bars.count == 10)
+        #expect((bars.last ?? 0) > 0.0)
+        #expect(bars.first == 0.0)
+
+        let laterBars = sm.activityTracker.rhythmBars(count: 10, window: 5.0, at: 20.0)
+        #expect(laterBars.allSatisfy { $0 == 0.0 })
+    }
+
+    @Test("Petting drives floating hearts and agentWorking drives laptop + glasses")
+    func pettingHeartsAndAgentGlasses() {
+        let sm = PetStateMachine(now: 0)
+        sm.triggerPetted(at: 1.0)
+        var snap = sm.step(at: 1.05)
+        snap = sm.step(at: 1.20)
+        #expect(snap.state == .petted)
+        #expect(snap.pettedHeartAmount > 0.3)
+
+        sm.agentState = .working
+        var t = 2.6
+        for _ in 0..<15 {
+            t += 0.03
+            snap = sm.step(at: t)
+        }
+        #expect(snap.state == .agentWorking)
+        #expect(snap.agentLaptopAmount > 0.5)
+        #expect(snap.glassesAmount > 0.5)
+    }
 }

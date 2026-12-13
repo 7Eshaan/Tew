@@ -2,218 +2,215 @@ import AppKit
 import SwiftUI
 import TewCore
 
+/// Frictionless 1-screen onboarding: pick a companion, press any key to see it
+/// hammer the desk live, optionally enable Input Monitoring & Launch at Login, and go.
 struct OnboardingWindowView: View {
     @ObservedObject var coordinator: PetCoordinator
     @ObservedObject var inputMonitor: InputMonitorService
     @ObservedObject var loginService: LaunchAtLoginService
     var onFinish: () -> Void
 
-    @State private var step: Int = 0
-    @State private var practiceText: String = ""
+    @FocusState private var nameFocused: Bool
+    @State private var keyMonitor: Any?
+    @State private var tappedDemoCount: Int = 0
 
     var body: some View {
         ZStack {
             TewBackground()
             VStack(spacing: 16) {
-                if step == 0 {
-                    meetPetStep
-                } else {
-                    permissionStep
-                }
-            }
-            .padding(22)
-        }
-        .frame(width: 440)
-        .preferredColorScheme(.dark)
-        .tint(TewTheme.accent)
-    }
+                // Hero live pet preview
+                VStack(spacing: 10) {
+                    TewTile(
+                        radius: 22,
+                        fill: Color.white.opacity(0.055),
+                        stroke: tappedDemoCount > 0 ? TewTheme.accent.opacity(0.55) : Color.white.opacity(0.12),
+                        strokeWidth: tappedDemoCount > 0 ? 1.5 : 1
+                    ) {
+                        PetLayerCanvasView(
+                            coordinator: coordinator,
+                            style: .fullColor,
+                            forcedDarkAppearance: true,
+                            onTap: { coordinator.triggerPetted() }
+                        )
+                        .padding(10)
+                    }
+                    .frame(width: 210, height: 126)
 
-    private var meetPetStep: some View {
-        VStack(spacing: 14) {
-            TewTile(radius: 22, fill: TewTheme.creme.opacity(0.06), stroke: TewTheme.creme.opacity(0.14)) {
-                PetLayerCanvasView(
-                    coordinator: coordinator,
-                    style: .fullColor,
-                    forcedDarkAppearance: true,
-                    onTap: { coordinator.triggerPetted() }
-                )
-                .padding(10)
-            }
-            .frame(width: 200, height: 132)
-
-            VStack(spacing: 4) {
-                Text("Meet your new coding buddy")
-                    .font(.title3.bold())
-                Text("Pick a look, give it a name, and type a few keys.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Picker("Sprite", selection: Binding(
-                get: { coordinator.preferences.selectedBuiltInSprite },
-                set: {
-                    coordinator.preferences.selectedCustomSpriteID = nil
-                    coordinator.preferences.selectedBuiltInSprite = $0
-                }
-            )) {
-                ForEach(BuiltInSpriteID.allCases) { sprite in
-                    Text(sprite.displayName).tag(sprite)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            HStack(spacing: 10) {
-                Text("Name")
-                    .font(.caption.bold())
-                    .foregroundStyle(.secondary)
-                TextField("Tew", text: $coordinator.preferences.petName)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            TextField("Type here to see \(coordinator.preferences.petName) react…", text: $practiceText)
-                .textFieldStyle(.roundedBorder)
-                .onChange(of: practiceText) { oldVal, newVal in
-                    let now = ProcessInfo.processInfo.systemUptime
-                    let isDel = newVal.count < oldVal.count
-                    let cat: KeyCategory = isDel ? .delete : (newVal.count.isMultiple(of: 2) ? .leftHand : .rightHand)
-                    coordinator.stateMachine.recordKeyEvent(ReducedKeyEvent(timestamp: now, category: cat))
-                    coordinator.wakeUp()
-                }
-
-            HStack {
-                Spacer()
-                Button("Continue →") {
-                    practiceText = "" // discard immediately
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        step = 1
+                    VStack(spacing: 3) {
+                        Text("Meet your new coding buddy")
+                            .font(.system(size: 19, weight: .bold, design: .rounded))
+                            .foregroundStyle(TewTheme.textPrimary)
+                        Text(tappedDemoCount > 0
+                             ? "Nice! Click \(coordinator.preferences.petName) to pet it too."
+                             : "Press any key on your keyboard to watch it react.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(tappedDemoCount > 0 ? TewTheme.accent : TewTheme.textSecondary)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-    }
+                .padding(.top, 16)
 
-    private var permissionStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(TewTheme.textPrimary)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tew counts keys, it never reads them.")
-                        .font(.headline)
-                    Text("Zero accounts, zero analytics. Everything stays on your Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                PermissionTierRow(
-                    icon: "checkmark.circle.fill",
-                    color: TewTheme.textPrimary,
-                    title: "Works out of the box (no permission)",
-                    detail: "Reacts to your typing speed and sleeps when you step away."
-                )
-                PermissionTierRow(
-                    icon: "sparkles",
-                    color: TewTheme.accent,
-                    title: "Optional: Input Monitoring",
-                    detail: "Unlocks left/right paw animation and precise keystroke counting (all-time total, live KPM, best burst & streaks). Tew reduces each key to a timestamp + hand side, then discards it — only aggregate counts are ever stored."
-                )
-            }
-            .padding(12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(TewTheme.creme.opacity(0.07))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(TewTheme.creme.opacity(0.10), lineWidth: 1)
-                    )
-            )
-
-            HStack(spacing: 8) {
-                TewSwitch(isOn: Binding(
-                    get: { loginService.isEnabled },
-                    set: { loginService.setEnabled($0) }
-                ), accessibilityLabelText: "Launch Tew automatically at login")
-                Text("Launch Tew automatically at login")
-                    .font(.callout)
-            }
-
-            if inputMonitor.hasPermission {
-                Label("Input Monitoring is enabled!", systemImage: "checkmark.circle.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(TewTheme.textPrimary)
-            } else if inputMonitor.mode == .promptSuppressedFallback || inputMonitor.mode == .deniedFallback {
-                HStack {
-                    Text("If no prompt appeared, enable Tew in System Settings → Privacy & Security → Input Monitoring.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Button("Open Settings") {
-                        inputMonitor.openInputMonitoringSettings()
+                // Companion picker + Name
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        ForEach(BuiltInSpriteID.allCases) { sprite in
+                            let isSelected = coordinator.preferences.selectedCustomSpriteID == nil
+                                && coordinator.preferences.selectedBuiltInSprite == sprite
+                            Button {
+                                coordinator.preferences.selectedCustomSpriteID = nil
+                                coordinator.preferences.selectedBuiltInSprite = sprite
+                                coordinator.triggerTap(isLeft: true)
+                            } label: {
+                                TewGridTile(isSelected: isSelected) {
+                                    VStack(spacing: 3) {
+                                        PetLayerCanvasView(
+                                            coordinator: coordinator,
+                                            style: .fullColor,
+                                            forcedDarkAppearance: true,
+                                            forcedSelection: .builtIn(sprite)
+                                        )
+                                        .frame(height: 44)
+                                        Text(sprite.displayName)
+                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(TewTheme.textPrimary)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(7)
+                                    .frame(maxWidth: .infinity)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .controlSize(.small)
-                }
-            } else if inputMonitor.mode == .needsRelaunch {
-                HStack {
-                    Text("Permission updated — relaunch Tew to start counting keystrokes.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Button("Relaunch") {
-                        coordinator.preferences.hasCompletedOnboarding = true
-                        inputMonitor.relaunchApp()
-                    }
-                    .controlSize(.small)
-                }
-            }
 
-            HStack {
-                Button("← Back") {
-                    withAnimation(.easeInOut(duration: 0.2)) { step = 0 }
+                    HStack(spacing: 10) {
+                        TewSectionLabel("Name")
+                        TextField("Tew", text: $coordinator.preferences.petName)
+                            .textFieldStyle(TewTextFieldStyle())
+                            .focused($nameFocused)
+                    }
                 }
-                Spacer()
-                if !inputMonitor.hasPermission {
-                    Button("Skip for Now") {
+
+                // Quick setup tile
+                TewTile {
+                    VStack(spacing: 10) {
+                        HStack(spacing: 10) {
+                            TewIconChip(
+                                systemImage: inputMonitor.hasPermission ? "checkmark.shield.fill" : "keyboard",
+                                isActive: inputMonitor.hasPermission,
+                                activeColor: TewTheme.mintLive,
+                                size: 30
+                            )
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Precise counting & left/right paws")
+                                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(TewTheme.textPrimary)
+                                Text(inputMonitor.hasPermission
+                                     ? "Input Monitoring enabled — ready to count."
+                                     : "Optional Input Monitoring · never reads what you type.")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(TewTheme.textSecondary)
+                            }
+                            Spacer()
+                            if inputMonitor.hasPermission {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(TewTheme.mintLive)
+                            } else if inputMonitor.mode == .needsRelaunch {
+                                Button("Relaunch") {
+                                    coordinator.preferences.hasCompletedOnboarding = true
+                                    inputMonitor.relaunchApp()
+                                }
+                                .buttonStyle(TewPrimaryButtonStyle(compact: true))
+                            } else if inputMonitor.mode == .promptSuppressedFallback || inputMonitor.mode == .deniedFallback {
+                                Button("Open Settings") {
+                                    inputMonitor.openInputMonitoringSettings()
+                                }
+                                .buttonStyle(TewSecondaryButtonStyle(compact: true))
+                            } else {
+                                Button("Enable") {
+                                    inputMonitor.requestInputMonitoring()
+                                }
+                                .buttonStyle(TewSecondaryButtonStyle(compact: true))
+                            }
+                        }
+
+                        Divider().overlay(Color.white.opacity(0.06))
+
+                        HStack(spacing: 10) {
+                            TewIconChip(systemImage: "power", isActive: loginService.isEnabled, size: 30)
+                            Text("Launch automatically at login")
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(TewTheme.textPrimary)
+                            Spacer()
+                            TewSwitch(isOn: Binding(
+                                get: { loginService.isEnabled },
+                                set: { loginService.setEnabled($0) }
+                            ), accessibilityLabelText: "Launch automatically at login")
+                        }
+                    }
+                    .padding(12)
+                }
+
+                // Footer
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Zero accounts · stays 100% on your Mac")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(TewTheme.textTertiary)
+                        if !coordinator.detectedAgentProviders.isEmpty {
+                            let names = coordinator.detectedAgentProviders.prefix(2).map(\.displayName).joined(separator: " & ")
+                            Text("Detected \(names) — connect in Settings → AI Agents")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(TewTheme.textSecondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Start →") {
+                        let trimmed = coordinator.preferences.petName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        coordinator.preferences.petName = trimmed.isEmpty ? "Tew" : String(trimmed.prefix(24))
                         coordinator.preferences.hasCompletedOnboarding = true
                         onFinish()
                     }
-                    Button("Enable Input Monitoring") {
-                        inputMonitor.requestInputMonitoring()
-                    }
-                    .buttonStyle(.borderedProminent)
-                } else {
-                    Button("Done") {
-                        coordinator.preferences.hasCompletedOnboarding = true
-                        onFinish()
-                    }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(TewPrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
                 }
             }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 20)
+            .padding(.top, 12)
+        }
+        .frame(width: 468)
+        .preferredColorScheme(.dark)
+        .tint(TewTheme.accent)
+        .onAppear {
+            coordinator.refreshInstalledAgentHooks()
+            installDemoKeyMonitor()
+        }
+        .onDisappear {
+            removeDemoKeyMonitor()
         }
     }
-}
 
-private struct PermissionTierRow: View {
-    let icon: String
-    let color: Color
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-                .font(.callout)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.caption.bold())
-                Text(detail).font(.caption2).foregroundStyle(.secondary)
+    private func installDemoKeyMonitor() {
+        removeDemoKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Only animate demo keypresses when not actively editing the name field
+            if !nameFocused {
+                let keyCode = Int64(event.keyCode)
+                let hasShortcut = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)
+                let category = KeyCategory.classify(keyCode: keyCode, hasCommandOrControl: hasShortcut)
+                let now = ProcessInfo.processInfo.systemUptime
+                coordinator.stateMachine.recordKeyEvent(ReducedKeyEvent(timestamp: now, category: category))
+                coordinator.wakeUp()
+                tappedDemoCount += 1
             }
+            return event
+        }
+    }
+
+    private func removeDemoKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
         }
     }
 }

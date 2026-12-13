@@ -53,18 +53,25 @@ public struct PetRenderSnapshot: Sendable, Equatable {
     public var tuftAngle: Double
     public var leftPawPress: Double
     public var rightPawPress: Double
+    public var leftPawImpact: Double      // 0 ... 1 crisp impact puff
+    public var rightPawImpact: Double     // 0 ... 1 crisp impact puff
+    public var deskBounce: Double         // -1 ... +0.25 subtle desk recoil
     public var eyeOpenness: Double        // 0 = closed, 1 = wide open
     public var eyeGlanceX: Double         // -1 ... +1
     public var yawnAmount: Double         // 0 ... 1
     public var happySquint: Double        // 0 ... 1
+    public var pettedHeartAmount: Double  // 0 ... 1 floating hearts when petted
     public var windedAmount: Double       // 0 ... 1
-    public var sleepProgress: Double      // 0 ... 1 (0 = awake, 1 = asleep)
+    public var tongueAmount: Double       // 0 ... 1 cute blep/pant when winded or fast
+    public var earPinAmount: Double       // 0 ... 1 ears pin slightly back in frenzy
+    public var sleepProgress: Double      // 0 ... 1 (0 = awake, 1 = curled asleep)
     public var sleepZPhase: Double        // continuous phase for drifting Zs
     public var pawBlurAmount: Double      // 0 ... 1 in frenzy
     public var sweatAmount: Double        // 0 ... 1 in frenzy / winded
-    public var sparkPhase: Double         // 0 ... 1+ in frenzy / PB
+    public var sparkPhase: Double         // 0 ... 1+ in frenzy / PB / hearts / code
     public var celebrationAmount: Double  // 0 ... 1 in newPersonalBest / agentDone
     public var agentLaptopAmount: Double  // 0 ... 1 in agentWorking
+    public var glassesAmount: Double      // 0 ... 1 coding glasses in agentWorking
     public var agentWaveAmount: Double    // 0 ... 1 in agentNeedsYou
     public var amberDotAmount: Double     // 0 ... 1 in agentNeedsYou
 }
@@ -117,6 +124,8 @@ public final class PetStateMachine: @unchecked Sendable {
     private var sweatBlend: Double = 0.0
     private var agentLaptopBlend: Double = 0.0
     private var agentWaveBlend: Double = 0.0
+    private var tongueBlend: Double = 0.0
+    private var earPinBlend: Double = 0.0
     private var laptopTapAccumulator: Double = 0.0
     private var laptopTapLeft: Bool = true
 
@@ -275,12 +284,13 @@ public final class PetStateMachine: @unchecked Sendable {
                 } else if agentState == .working {
                     lastActivityTime = now
                     if state != .agentWorking { transition(to: .agentWorking, at: now) }
-                    // Gentle rhythmic tapping on the tiny laptop
-                    laptopTapAccumulator += dt * 3.8
+                    // Natural coding-burst tapping on the tiny laptop
+                    let burstCadence = 3.2 + 2.6 * max(0.0, sin(continuousPhase * 2.1))
+                    laptopTapAccumulator += dt * burstCadence
                     while laptopTapAccumulator >= 1.0 {
                         laptopTapAccumulator -= 1.0
                         laptopTapLeft.toggle()
-                        motion.triggerPawTap(isLeft: laptopTapLeft, intensity: 0.35, tuning: tuning, reduceMotion: reduceMotion)
+                        motion.triggerPawTap(isLeft: laptopTapLeft, intensity: 0.42, tuning: tuning, reduceMotion: reduceMotion)
                     }
                 } else if now - lastActivityTime >= sleepTimeoutSeconds {
                     if state != .sleeping { transition(to: .sleeping, at: now) }
@@ -302,6 +312,10 @@ public final class PetStateMachine: @unchecked Sendable {
         sweatBlend += (((state == .frenzy || state == .winded) ? 1.0 : 0.0) - sweatBlend) * blendFast
         agentLaptopBlend += ((state == .agentWorking ? 1.0 : 0.0) - agentLaptopBlend) * blendFast
         agentWaveBlend += ((agentState == .needsYou && state != .sleeping ? 1.0 : 0.0) - agentWaveBlend) * blendFast
+        let targetTongue: Double = (state == .winded) ? 1.0 : (state == .frenzy ? 0.65 : (state == .tappingFast ? 0.25 : 0.0))
+        tongueBlend += (targetTongue - tongueBlend) * blendFast
+        let targetEarPin: Double = (state == .frenzy) ? 1.0 : (state == .tappingFast ? 0.35 : 0.0)
+        earPinBlend += (targetEarPin - earPinBlend) * blendFast
 
         // 4. Idle micro-animations (blink, glance, yawn)
         updateIdleMicroActions(at: now, dt: dt)
@@ -315,10 +329,10 @@ public final class PetStateMachine: @unchecked Sendable {
 
         switch state {
         case .sleeping:
-            let breath = reduceMotion ? 0.0 : sin(continuousPhase * 1.4) * 0.03
+            let breath = reduceMotion ? 0.0 : sin(continuousPhase * 1.45) * 0.028
             targetScaleY = 0.90 + breath
-            targetOffsetY = -0.06
-            targetTuft = reduceMotion ? -0.18 : (-0.18 + sin(continuousPhase * 1.4 - 0.6) * 0.04)
+            targetOffsetY = -0.04
+            targetTuft = reduceMotion ? -0.18 : (-0.18 + sin(continuousPhase * 1.45 - 0.6) * 0.04)
         case .waking:
             let p = min(1.0, (now - stateEnteredAt) / 0.62)
             if p < 0.22 {
@@ -398,11 +412,17 @@ public final class PetStateMachine: @unchecked Sendable {
             tuftAngle: motion.tuftAngle,
             leftPawPress: motion.leftPawPress,
             rightPawPress: motion.rightPawPress,
+            leftPawImpact: motion.leftPawImpact,
+            rightPawImpact: motion.rightPawImpact,
+            deskBounce: motion.deskBounce,
             eyeOpenness: activeEyeOpen,
             eyeGlanceX: eyeGlanceX,
             yawnAmount: yawnAmount,
             happySquint: happyBlend,
+            pettedHeartAmount: happyBlend,
             windedAmount: windedBlend,
+            tongueAmount: tongueBlend,
+            earPinAmount: earPinBlend,
             sleepProgress: sleepBlend,
             sleepZPhase: continuousPhase,
             pawBlurAmount: pawBlurBlend,
@@ -410,6 +430,7 @@ public final class PetStateMachine: @unchecked Sendable {
             sparkPhase: continuousPhase,
             celebrationAmount: celebrationBlend,
             agentLaptopAmount: agentLaptopBlend,
+            glassesAmount: agentLaptopBlend,
             agentWaveAmount: agentWaveBlend,
             amberDotAmount: agentWaveBlend
         )

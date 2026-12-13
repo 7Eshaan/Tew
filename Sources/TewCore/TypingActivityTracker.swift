@@ -10,8 +10,11 @@ public struct TypingActivityTracker: Sendable {
 
     /// Window used for instantaneous rate estimation.
     public var rateWindowSeconds: TimeInterval = 2.5
+    /// In-memory horizon used exclusively for the live rhythm visualizer (never persisted).
+    public var rhythmWindowSeconds: TimeInterval = 12.0
 
     private var recentEvents: [ReducedKeyEvent] = []
+    private var rhythmTimestamps: [TimeInterval] = []
     private var syntheticPawToggle: Bool = false
 
     public init() {}
@@ -29,6 +32,7 @@ public struct TypingActivityTracker: Sendable {
         guard event.category != .shortcut else { return }
 
         recentEvents.append(event)
+        rhythmTimestamps.append(event.timestamp)
         prune(at: event.timestamp)
     }
 
@@ -46,13 +50,40 @@ public struct TypingActivityTracker: Sendable {
             syntheticPawToggle.toggle()
             let cat: KeyCategory = syntheticPawToggle ? .leftHand : .rightHand
             let spread = Double(clamped - 1 - i) * 0.025
-            let ev = ReducedKeyEvent(timestamp: timestamp - spread, category: cat)
+            let ts = timestamp - spread
+            let ev = ReducedKeyEvent(timestamp: ts, category: cat)
             recentEvents.append(ev)
+            rhythmTimestamps.append(ts)
             categories.append(cat)
         }
         lastInputTimestamp = timestamp
         prune(at: timestamp)
         return categories
+    }
+
+    /// Returns `count` normalized bar heights (`0.0 ... 1.0`, oldest → newest)
+    /// representing typing cadence across the trailing `window` seconds.
+    /// Purely in-memory for the UI rhythm visualizer.
+    public func rhythmBars(count: Int, window: TimeInterval? = nil, at timestamp: TimeInterval) -> [Double] {
+        guard count > 0 else { return [] }
+        let span = min(rhythmWindowSeconds, max(0.5, window ?? rhythmWindowSeconds))
+        let start = timestamp - span
+        let bucketWidth = span / Double(count)
+        // Reference full-height density (~10 keys/sec = frenzy)
+        let fullBucketCount = max(1.5, bucketWidth * 9.5)
+
+        var counts = [Double](repeating: 0, count: count)
+        for ts in rhythmTimestamps {
+            let offset = ts - start
+            guard offset >= 0 && offset <= span else { continue }
+            let idx = min(count - 1, max(0, Int(offset / bucketWidth)))
+            counts[idx] += 1.0
+        }
+
+        return counts.map { c in
+            guard c > 0 else { return 0.0 }
+            return min(1.0, pow(c / fullBucketCount, 0.72))
+        }
     }
 
     /// Advances the exponential rate smoother for frame time `dt` at `timestamp`.
@@ -80,6 +111,7 @@ public struct TypingActivityTracker: Sendable {
 
     public mutating func reset(at timestamp: TimeInterval = 0) {
         recentEvents.removeAll(keepingCapacity: true)
+        rhythmTimestamps.removeAll(keepingCapacity: true)
         smoothedKeysPerSecond = 0.0
         lastInputTimestamp = timestamp
     }
@@ -90,6 +122,13 @@ public struct TypingActivityTracker: Sendable {
             if idx > 0 { recentEvents.removeFirst(idx) }
         } else {
             recentEvents.removeAll(keepingCapacity: true)
+        }
+
+        let rhythmCutoff = timestamp - rhythmWindowSeconds
+        if let idx = rhythmTimestamps.firstIndex(where: { $0 >= rhythmCutoff }) {
+            if idx > 0 { rhythmTimestamps.removeFirst(idx) }
+        } else {
+            rhythmTimestamps.removeAll(keepingCapacity: true)
         }
     }
 }

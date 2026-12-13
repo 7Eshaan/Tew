@@ -254,4 +254,24 @@ struct HookConfigMergerTests {
         #expect(snap.activeSessions.count == count)
         #expect(snap.overallState == .working)
     }
+
+    @Test("Auto-detects installed AI agent config directories read-only")
+    func detectsAvailableProviders() throws {
+        let tempHome = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("TewDetectTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+
+        #expect(HookConfigMerger.detectAvailableProviders(homeDirectory: tempHome).isEmpty)
+
+        try FileManager.default.createDirectory(at: tempHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tempHome.appendingPathComponent(".cursor"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tempHome.appendingPathComponent(".gemini"), withIntermediateDirectories: true)
+
+        let detected = HookConfigMerger.detectAvailableProviders(homeDirectory: tempHome)
+        #expect(detected.contains(.claudeCode))
+        #expect(detected.contains(.cursor))
+        #expect(detected.contains(.antigravity))
+        #expect(!detected.contains(.codex))
+    }
 }

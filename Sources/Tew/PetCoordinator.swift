@@ -21,9 +21,12 @@ final class PetCoordinator: NSObject, ObservableObject {
     private(set) var snapshot: PetRenderSnapshot
     @Published private(set) var uiPetState: PetState
     @Published private(set) var uiLiveKPM: Int
+    /// Live in-memory typing cadence bars (20 buckets, 0...1) updated while the island is open.
+    @Published private(set) var rhythmBars: [Double] = Array(repeating: 0, count: 20)
     @Published var keystrokeSnapshot: KeystrokeSnapshot
     @Published var agentSnapshot: AgentActivitySnapshot
     @Published var installedAgentHooks: Set<AgentProvider> = []
+    @Published private(set) var detectedAgentProviders: [AgentProvider] = []
     @Published var preferences: TewPreferences {
         didSet {
             if !isEphemeral {
@@ -34,37 +37,17 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
     @Published var isPopoverOpen: Bool = false {
         didSet {
-            if isPopoverOpen { refreshKeystrokeSnapshot() }
-        }
-    }
-    /// Dynamic Island expanded/collapsed state. Published on the coordinator
-    /// (not a plain delegate var) so SwiftUI invalidates reliably even while
-    /// the display link is paused during pet sleep.
-    @Published var islandExpanded: Bool = false
-    /// When true (and expanded), the island shows the inline settings page
-    /// instead of the stats panel — same window, same minimal style.
-    @Published var islandSettingsPresented: Bool = false
-
-    /// Custom UI accent (`#RRGGBB`); nil = default golden crème. Published
-    /// so every view observing the coordinator re-renders with the new
-    /// `TewTheme` palette; also pushed to the menu-bar count text.
-    @Published var accentColorHex: String? = nil {
-        didSet {
-            TewTheme.applyAccentHex(accentColorHex)
-            menuBar.setAccentColor(accentColorHex == nil ? nil : TewTheme.accentNSColor)
-            if preferences.accentColorHex != accentColorHex {
-                preferences.accentColorHex = accentColorHex
+            if isPopoverOpen {
+                refreshKeystrokeSnapshot()
+                refreshRhythmBars()
+                refreshInstalledAgentHooks()
             }
         }
     }
+    /// Dynamic Island expanded/collapsed state. Published on the coordinator
+    /// so SwiftUI invalidates reliably even while the display link is paused during sleep.
+    @Published var islandExpanded: Bool = false
 
-    func setAccentColor(_ color: Color) {
-        accentColorHex = TewTheme.hexString(from: color)
-    }
-
-    func resetAccentColor() {
-        accentColorHex = nil
-    }
     @Published private(set) var systemReduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     @Published private(set) var systemLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
 
@@ -78,17 +61,16 @@ final class PetCoordinator: NSObject, ObservableObject {
     private var frameCounter: Int = 0
     private var keystrokeDirty: Bool = false
     private var lastKeystrokePersistTime: TimeInterval = 0
+    private var lastAgentOverallState: AgentLifecycleState = .idle
     private var countingActiveTask: Task<Void, Never>?
     private var agentSweepTimer: Timer?
 
     var effectiveReduceMotion: Bool { systemReduceMotion }
-
     var effectiveLowPowerMode: Bool { systemLowPowerMode }
 
     var onTogglePopoverRequested: (() -> Void)?
     var onOpenSettingsRequested: (() -> Void)?
     var onOpenShareRequested: (() -> Void)?
-    var onOpenIslandSettingsRequested: (() -> Void)?
     var onOpenAgentsSettingsRequested: (() -> Void)?
 
     init(ephemeral: Bool = false) {
@@ -103,7 +85,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         let sm = PetStateMachine(now: now, sleepTimeoutSeconds: prefs.sleepTimeoutSeconds)
 
         self.preferences = prefs
-        self.accentColorHex = prefs.accentColorHex
         self.keystrokeCounter = counter
         self.agentTracker = aTracker
         self.stateMachine = sm
@@ -116,13 +97,11 @@ final class PetCoordinator: NSObject, ObservableObject {
         super.init()
 
         if !ephemeral && prefs.sleepTimeoutSeconds == 120.0 {
-            // Re-save if loadPreferences repaired an earlier <5s smoke-test value.
             TewStorage.savePreferences(prefs)
         }
-        // Apply restored accent explicitly (didSet may not fire for the
-        // init-time assignment above).
-        TewTheme.applyAccentHex(prefs.accentColorHex)
-        menuBar.setAccentColor(prefs.accentColorHex == nil ? nil : TewTheme.accentNSColor)
+        TewTheme.applyPreset(prefs.themePreset)
+        menuBar.setAccentColor(prefs.themePreset == .obsidianCreme ? nil : TewTheme.accentNSColor)
+        menuBar.setMonochrome(prefs.monochromeMenuBar)
 
         refreshInstalledAgentHooks()
         syncPreferencesToSubsystems()
@@ -215,8 +194,6 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
 
         // Precise counting: only tap-delivered observations reach the counter.
-        // The permission-free counter path below feeds pet animation only and
-        // is never presented as a keystroke count.
         inputMonitor.onCountingEvent = { [weak self] observation in
             guard let self else { return }
             switch self.keystrokeCounter.ingest(observation) {
@@ -250,8 +227,8 @@ final class PetCoordinator: NSObject, ObservableObject {
         menuBar.onLeftClick = { [weak self] in
             self?.onTogglePopoverRequested?()
         }
-        menuBar.onOpenIslandSettings = { [weak self] in
-            self?.onOpenIslandSettingsRequested?()
+        menuBar.onOpenSettings = { [weak self] in
+            self?.onOpenSettingsRequested?()
         }
         menuBar.onPetGesture = { [weak self] in
             self?.triggerPetted()
@@ -308,6 +285,9 @@ final class PetCoordinator: NSObject, ObservableObject {
     }
 
     private func syncPreferencesToSubsystems() {
+        TewTheme.applyPreset(preferences.themePreset)
+        menuBar.setAccentColor(preferences.themePreset == .obsidianCreme ? nil : TewTheme.accentNSColor)
+        menuBar.setMonochrome(preferences.monochromeMenuBar)
         menuBar.setShowKeystrokeCount(preferences.showKeystrokeCountInMenuBar)
         menuBar.setKeystrokeCount(keystrokeCounter.currentTotalKeystrokes)
         stateMachine.sleepTimeoutSeconds = preferences.sleepTimeoutSeconds
@@ -338,6 +318,7 @@ final class PetCoordinator: NSObject, ObservableObject {
             }
         }
         installedAgentHooks = set
+        detectedAgentProviders = HookConfigMerger.detectAvailableProviders()
     }
 
     func resolvedHookExecutablePath() -> String {
@@ -379,8 +360,31 @@ final class PetCoordinator: NSObject, ObservableObject {
     func refreshAgentSnapshot() {
         let wallNow = Date().timeIntervalSince1970
         let snap = agentTracker.snapshot(at: wallNow)
+        let prevState = lastAgentOverallState
+        lastAgentOverallState = snap.overallState
         agentSnapshot = snap
         stateMachine.agentState = preferences.agentTrackingEnabled ? snap.overallState : .idle
+
+        if preferences.agentTrackingEnabled && preferences.agentAlertSoundEnabled && prevState != snap.overallState {
+            playAgentAlertSoundIfNeeded(for: snap.overallState)
+        }
+    }
+
+    private func playAgentAlertSoundIfNeeded(for state: AgentLifecycleState) {
+        switch state {
+        case .needsYou:
+            if let sound = NSSound(named: NSSound.Name("Tink")) {
+                sound.volume = 0.35
+                sound.play()
+            }
+        case .done:
+            if let sound = NSSound(named: NSSound.Name("Pop")) {
+                sound.volume = 0.28
+                sound.play()
+            }
+        case .idle, .working:
+            break
+        }
     }
 
     private func ensureAgentSweepTimerIfNeeded() {
@@ -462,6 +466,9 @@ final class PetCoordinator: NSObject, ObservableObject {
         }
 
         frameCounter += 1
+        if isPopoverOpen && frameCounter % 4 == 0 {
+            refreshRhythmBars(at: now)
+        }
         if frameCounter % 30 == 0 {
             if isPopoverOpen {
                 refreshKeystrokeSnapshot()
@@ -475,6 +482,13 @@ final class PetCoordinator: NSObject, ObservableObject {
         if stateMachine.isFullyAsleep {
             persistKeystrokeStatsIfDirty(force: true)
             pauseDisplayLinkForSleep()
+        }
+    }
+
+    private func refreshRhythmBars(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let bars = stateMachine.activityTracker.rhythmBars(count: 20, window: 10.0, at: now)
+        if bars != rhythmBars {
+            rhythmBars = bars
         }
     }
 

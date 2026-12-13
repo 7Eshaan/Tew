@@ -10,7 +10,7 @@ final class MenuBarPetController: NSResponder {
 
     var onLeftClick: (() -> Void)?
     var onPetGesture: (() -> Void)?
-    var onOpenIslandSettings: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
     var onSleepNow: (() -> Void)?
     var onQuit: (() -> Void)?
 
@@ -67,6 +67,10 @@ final class MenuBarPetController: NSResponder {
 
     func setSpriteSelection(_ selection: SpriteSelection) {
         renderer.setSpriteSelection(selection)
+    }
+
+    func setMonochrome(_ enabled: Bool) {
+        renderer.setMonochrome(enabled)
     }
 
     func setShowKeystrokeCount(_ enabled: Bool) {
@@ -217,7 +221,7 @@ final class MenuBarPetController: NSResponder {
         statusItem.menu = nil
     }
 
-    @objc private func menuOpenSettings() { onOpenIslandSettings?() }
+    @objc private func menuOpenSettings() { onOpenSettings?() }
     @objc private func menuPet() { onPetGesture?() }
     @objc private func menuSleep() { onSleepNow?() }
     @objc private func menuQuit() { onQuit?() }

@@ -40,12 +40,20 @@ public struct MotionIntegrator: Sendable {
     public private(set) var tuftAngle: Double = 0.0
     private var tuftAngleVel: Double = 0.0
 
-    // Left & right paw vertical strike displacement (0 = raised rest, 1 = pressed down)
+    // Left & right paw vertical strike displacement (-0.4 = lifted anticipation, 0 = rest, 1 = slammed down)
     public private(set) var leftPawPress: Double = 0.0
     private var leftPawVel: Double = 0.0
 
     public private(set) var rightPawPress: Double = 0.0
     private var rightPawVel: Double = 0.0
+
+    // Crisp impact bursts (0...1, decays quickly right after paw hits desk)
+    public private(set) var leftPawImpact: Double = 0.0
+    public private(set) var rightPawImpact: Double = 0.0
+
+    // Subtle desk recoil under paw impacts (-1...0)
+    public private(set) var deskBounce: Double = 0.0
+    private var deskBounceVel: Double = 0.0
 
     public init() {}
 
@@ -57,22 +65,36 @@ public struct MotionIntegrator: Sendable {
             return
         }
 
-        let strength = min(1.5, max(0.35, 0.55 + intensity * 0.65)) * tuning.squashStrength
+        let strength = min(1.5, max(0.35, 0.58 + intensity * 0.65)) * tuning.squashStrength
+        let impactPower = min(1.0, 0.45 + intensity * 0.55)
         if isLeft {
             leftPawPress = 1.0
-            leftPawVel = -4.0
-            bodyLeanVel -= 2.4 * strength
-            tuftAngleVel += 4.2 * strength // tuft lags opposite initial lean
+            leftPawVel = -4.8
+            leftPawImpact = impactPower
+            // Opposite paw lifts playfully into a clear bongo-ready anticipation arc
+            if rightPawPress < 0.25 {
+                rightPawPress = min(rightPawPress, -0.52)
+                rightPawVel = -3.4 * strength
+            }
+            bodyLeanVel -= 2.6 * strength
+            tuftAngleVel += 4.5 * strength // ears/tuft lag opposite initial lean
         } else {
             rightPawPress = 1.0
-            rightPawVel = -4.0
-            bodyLeanVel += 2.4 * strength
-            tuftAngleVel -= 4.2 * strength
+            rightPawVel = -4.8
+            rightPawImpact = impactPower
+            if leftPawPress < 0.25 {
+                leftPawPress = min(leftPawPress, -0.52)
+                leftPawVel = -3.4 * strength
+            }
+            bodyLeanVel += 2.6 * strength
+            tuftAngleVel -= 4.5 * strength
         }
 
-        // Squash down on tap impact
-        scaleYVel -= 3.8 * strength
-        bodyOffsetYVel -= 1.6 * strength
+        // Desk micro-bounce & body squash on impact
+        deskBounce = min(deskBounce, -0.35 * strength)
+        deskBounceVel -= 2.2 * strength
+        scaleYVel -= 4.0 * strength
+        bodyOffsetYVel -= 1.75 * strength
         tuftAngleVel += (isLeft ? 1.8 : -1.8) * strength
     }
 
@@ -111,8 +133,11 @@ public struct MotionIntegrator: Sendable {
             tuftAngle += (0.0 - tuftAngle) * blend
             leftPawPress += (0.0 - leftPawPress) * blend
             rightPawPress += (0.0 - rightPawPress) * blend
+            deskBounce = 0
+            leftPawImpact = 0
+            rightPawImpact = 0
             scaleYVel = 0; bodyOffsetYVel = 0; bodyLeanVel = 0; tuftAngleVel = 0
-            leftPawVel = 0; rightPawVel = 0
+            leftPawVel = 0; rightPawVel = 0; deskBounceVel = 0
             return
         }
 
@@ -126,8 +151,8 @@ public struct MotionIntegrator: Sendable {
         // Body horizontal lean spring
         integrateSpring(value: &bodyLean, velocity: &bodyLeanVel, target: targetLean, stiffness: 160, damping: 13, dt: clampedDt)
 
-        // Leaf tuft spring coupled with body acceleration & lean (creates authentic lag/follow-through)
-        let coupledTargetTuft = targetTuftAngle - bodyLeanVel * 0.035 - bodyOffsetYVel * 0.03
+        // Ears / tuft spring coupled with body acceleration & lean (secondary follow-through)
+        let coupledTargetTuft = targetTuftAngle - bodyLeanVel * 0.038 - bodyOffsetYVel * 0.032
         integrateSpring(
             value: &tuftAngle,
             velocity: &tuftAngleVel,
@@ -138,12 +163,23 @@ public struct MotionIntegrator: Sendable {
         )
         tuftAngle = min(0.7, max(-0.7, tuftAngle))
 
-        // Left & right paw snappy springs back to 0
-        integrateSpring(value: &leftPawPress, velocity: &leftPawVel, target: 0.0, stiffness: 320, damping: 20, dt: clampedDt)
-        leftPawPress = min(1.2, max(-0.15, leftPawPress))
+        // Left & right paw snappy springs back to 0 (allow playful upward lift arc)
+        integrateSpring(value: &leftPawPress, velocity: &leftPawVel, target: 0.0, stiffness: 300, damping: 18, dt: clampedDt)
+        leftPawPress = min(1.2, max(-0.85, leftPawPress))
 
-        integrateSpring(value: &rightPawPress, velocity: &rightPawVel, target: 0.0, stiffness: 320, damping: 20, dt: clampedDt)
-        rightPawPress = min(1.2, max(-0.15, rightPawPress))
+        integrateSpring(value: &rightPawPress, velocity: &rightPawVel, target: 0.0, stiffness: 300, damping: 18, dt: clampedDt)
+        rightPawPress = min(1.2, max(-0.85, rightPawPress))
+
+        // Crisp desk recoil spring (stable across 20Hz–60Hz frame steps)
+        integrateSpring(value: &deskBounce, velocity: &deskBounceVel, target: 0.0, stiffness: 240, damping: 16, dt: clampedDt)
+        deskBounce = min(0.25, max(-1.0, deskBounce))
+
+        // Exponential decay for paw impact puffs
+        let impactDecay = exp(-clampedDt / 0.13)
+        leftPawImpact *= impactDecay
+        rightPawImpact *= impactDecay
+        if leftPawImpact < 0.01 { leftPawImpact = 0 }
+        if rightPawImpact < 0.01 { rightPawImpact = 0 }
     }
 
     private func integrateSpring(

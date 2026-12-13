@@ -39,14 +39,6 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         coordinator.onOpenShareRequested = { [weak self] in
             self?.showShareWindow()
         }
-        coordinator.onOpenIslandSettingsRequested = { [weak self] in
-            guard let self else { return }
-            // Same island window/style, expanded into its settings page.
-            // (showPopover resets these flags, so set them after showing.)
-            self.showPopover()
-            self.coordinator.islandSettingsPresented = true
-            self.coordinator.islandExpanded = true
-        }
         coordinator.onOpenAgentsSettingsRequested = { [weak self] in
             self?.closePopover()
             self?.showSettingsWindow(initialTab: .agents)
@@ -62,7 +54,6 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if self.islandWindow?.isVisible == true {
                     self.positionIslandWindow()
                 }
-                self.checkMenuBarVisibilityAfterDelay()
             }
         }
 
@@ -98,7 +89,6 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self?.showPopover()
                 }
             }
-            checkMenuBarVisibilityAfterDelay()
         }
     }
 
@@ -178,8 +168,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         coordinator.islandExpanded = false
-        coordinator.islandSettingsPresented = false
-        islandContentHeight = 68
+        islandContentHeight = 64
         positionIslandWindow()
         coordinator.isPopoverOpen = true
         NSApp.activate(ignoringOtherApps: true)
@@ -190,14 +179,13 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func closePopover() {
         removeIslandClickMonitor()
         islandWindow?.orderOut(nil)
-        islandContentHeight = 68
+        islandContentHeight = 64
         coordinator.islandExpanded = false
-        coordinator.islandSettingsPresented = false
         coordinator.isPopoverOpen = false
     }
 
     /// Island window frame: fixed width, height = last reported content
-    /// height, top anchored just below the menu bar under the status item.
+    /// height, top anchored flush against the menu bar under the status item.
     private func positionIslandWindow() {
         guard let win = islandWindow,
               let buttonWindow = coordinator.menuBar.statusItem.button?.window,
@@ -207,7 +195,7 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let height = min(max(islandContentHeight, 60), visible.height)
         var x = buttonWindow.frame.midX - width / 2
         x = min(max(x, visible.minX + 6), max(visible.minX + 6, visible.maxX - width - 6))
-        let top = visible.maxY - 2
+        let top = visible.maxY
         win.setFrame(NSRect(x: x, y: top - height, width: width, height: height), display: false)
     }
 
@@ -277,6 +265,10 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateChecker: coordinator.updateChecker,
             onShowOnboarding: { [weak self] in
                 self?.showOnboardingWindow()
+            },
+            onCheckMenuBarVisibility: { [weak self] in
+                guard let self, let issue = self.coordinator.menuBar.detectVisibilityIssue() else { return }
+                self.showHiddenMenuBarWindow(reason: issue)
             },
             initialTab: initialTab
         )
@@ -354,28 +346,21 @@ final class TewAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 430),
+            contentRect: NSRect(x: 0, y: 0, width: 468, height: 470),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         win.appearance = NSAppearance(named: .darkAqua)
         win.title = "Welcome to Tew"
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
         win.contentView = hosting
         win.isReleasedWhenClosed = false
         win.center()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         onboardingWindow = win
-    }
-
-    private func checkMenuBarVisibilityAfterDelay() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self else { return }
-            if let issue = self.coordinator.menuBar.detectVisibilityIssue() {
-                self.showHiddenMenuBarWindow(reason: issue)
-            }
-        }
     }
 
     private func showHiddenMenuBarWindow(reason: String) {

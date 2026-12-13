@@ -1,37 +1,59 @@
 import Foundation
 
+public enum TewThemePreset: String, CaseIterable, Codable, Sendable, Identifiable {
+    case obsidianCreme
+    case pureMono
+    case matcha
+    case amber
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .obsidianCreme: "Obsidian Crème"
+        case .pureMono: "Pure Mono"
+        case .matcha: "Matcha"
+        case .amber: "Amber"
+        }
+    }
+}
+
 public struct TewPreferences: Codable, Sendable, Equatable {
     public var petName: String = "Tew"
     public var showKeystrokeCountInMenuBar: Bool = false
     public var agentTrackingEnabled: Bool = false
+    public var agentAlertSoundEnabled: Bool = false
+    public var monochromeMenuBar: Bool = false
     public var sleepTimeoutSeconds: TimeInterval = 120.0
 
-    // Milestone 3: Customization
+    // Customization
     public var selectedBuiltInSprite: BuiltInSpriteID = .cat
     public var selectedCustomSpriteID: String? = nil
     public var hasCompletedOnboarding: Bool = false
-
-    /// Custom UI accent as `#RRGGBB`; nil means the default golden crème.
-    public var accentColorHex: String? = nil
+    public var themePreset: TewThemePreset = .obsidianCreme
 
     public init(
         petName: String = "Tew",
         showKeystrokeCountInMenuBar: Bool = false,
         agentTrackingEnabled: Bool = false,
+        agentAlertSoundEnabled: Bool = false,
+        monochromeMenuBar: Bool = false,
         sleepTimeoutSeconds: TimeInterval = 120.0,
         selectedBuiltInSprite: BuiltInSpriteID = .cat,
         selectedCustomSpriteID: String? = nil,
         hasCompletedOnboarding: Bool = false,
-        accentColorHex: String? = nil
+        themePreset: TewThemePreset = .obsidianCreme
     ) {
         self.petName = petName
         self.showKeystrokeCountInMenuBar = showKeystrokeCountInMenuBar
         self.agentTrackingEnabled = agentTrackingEnabled
+        self.agentAlertSoundEnabled = agentAlertSoundEnabled
+        self.monochromeMenuBar = monochromeMenuBar
         self.sleepTimeoutSeconds = sleepTimeoutSeconds
         self.selectedBuiltInSprite = selectedBuiltInSprite
         self.selectedCustomSpriteID = selectedCustomSpriteID
         self.hasCompletedOnboarding = hasCompletedOnboarding
-        self.accentColorHex = accentColorHex
+        self.themePreset = themePreset
     }
 
     public init(from decoder: Decoder) throws {
@@ -39,11 +61,13 @@ public struct TewPreferences: Codable, Sendable, Equatable {
         petName = try c.decodeIfPresent(String.self, forKey: .petName) ?? "Tew"
         showKeystrokeCountInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showKeystrokeCountInMenuBar) ?? false
         agentTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentTrackingEnabled) ?? false
+        agentAlertSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .agentAlertSoundEnabled) ?? false
+        monochromeMenuBar = try c.decodeIfPresent(Bool.self, forKey: .monochromeMenuBar) ?? false
         sleepTimeoutSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .sleepTimeoutSeconds) ?? 120.0
         selectedBuiltInSprite = try c.decodeIfPresent(BuiltInSpriteID.self, forKey: .selectedBuiltInSprite) ?? .cat
         selectedCustomSpriteID = try c.decodeIfPresent(String.self, forKey: .selectedCustomSpriteID)
         hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
-        accentColorHex = try c.decodeIfPresent(String.self, forKey: .accentColorHex)
+        themePreset = try c.decodeIfPresent(TewThemePreset.self, forKey: .themePreset) ?? .obsidianCreme
     }
 }
 
